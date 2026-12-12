@@ -10,7 +10,7 @@ Edytor poziomów gry 2D na siatce (**Level Map**) z analizą geometrii opartą n
 
 - Wymagania: `specyfikacja.md` (Ubiquitous Language, Processing contracts, User Stories). Przed pracą nad
   zadaniem przeczytaj jego User Story oraz kontrakty, na które się powołuje.
-- Zespół: Piwkodziarze, skrót `PIWO`. Identyfikator `XXXXnn` w specyfikacji oznacza zadanie `PIWOnn`.
+- Zespół: Piwkodziarze, skrót `PIWO`. Zadania w specyfikacji mają identyfikatory `PIWOnn`.
 - Język: Rust, edition 2024, toolchain `stable` przypięty w `rust-toolchain.toml` (z `rustfmt` i `clippy`).
 
 ## Zasada nadrzędna: algorytmy piszemy sami

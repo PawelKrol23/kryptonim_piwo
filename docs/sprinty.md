@@ -1,6 +1,6 @@
 # Podział zadań na sprinty
 
-Zespół: Piwkodziarze (`PIWO`). Identyfikatory `PIWOnn` odpowiadają `XXXXnn` w `specyfikacja.md`.
+Zespół: Piwkodziarze (`PIWO`). Identyfikatory `PIWOnn` są takie same jak w `specyfikacja.md`.
 
 Wymagania ze specyfikacji:
 
