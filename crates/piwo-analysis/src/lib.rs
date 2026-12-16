@@ -1,7 +1,7 @@
-//! Algorytmy biometryczne na własnych typach wejściowych: Binary Mask, Preprocessing,
-//! Segmentation, Component, Thinning, Crossing Number, Feature Point, Descriptor,
-//! Map Similarity, Route, IoU.
+//! Biometric and geometric algorithms on standalone input types: `BinaryMask`,
+//! preprocessing, segmentation, connected components, thinning, `CrossingNumber`,
+//! `FeaturePoint`, `Descriptor`, `MapSimilarity`, `AnchoredThinning`, `Route`, and IoU.
 //!
-//! Nie zna `LevelMap` i nie zależy od innych crate'ów workspace.
+//! Independent of `LevelMap` and other workspace crates.
 
 #![forbid(unsafe_code)]

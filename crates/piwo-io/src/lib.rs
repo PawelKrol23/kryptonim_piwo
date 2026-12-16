@@ -1,4 +1,4 @@
-//! Wersjonowany format pliku Level Map, indeks Map Library, eksport Analysis Result,
-//! dekodowanie obrazów do surowego bufora RGB8.
+//! Versioned `LevelMap` file format, `MapLibrary` index, `AnalysisResult` export,
+//! and image decoding into raw RGB8 buffers.
 
 #![forbid(unsafe_code)]

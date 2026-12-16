@@ -101,8 +101,12 @@ Uzasadnienie wyborów:
 
 Nowa zależność gdziekolwiek: tylko po uzgodnieniu z zespołem, z ADR w `docs/adr/` i wpisem w tabeli powyżej.
 
-## Język domeny w kodzie
+## Język domeny i konwencje językowe (PIWO40)
 
+Pełny przewodnik konwencji z przykładami znajduje się w `CONTRIBUTING.md`.
+
+- **Angielski**: kod źródłowy (typy, funkcje, zmienne, moduły), wszystkie komentarze w kodzie (`//`, `///`, `//!`), wiadomości commitów oraz nazwy gałęzi.
+- **Polski**: interfejs użytkownika (teksty w GUI/CLI i komunikaty błędów dla użytkownika) oraz dokumentacja projektowa (`docs/`, ADR, `CONTRIBUTING.md`).
 - Nazwy typów i modułów to angielskie terminy z Ubiquitous Language, bez synonimów: `LevelMap`, `Grid`,
   `Cell`, `Layer`, `PlacedElement`, `TerrainElement`, `GameplayObject`, `TerrainType`, `ObjectType`,
   `Structure`, `Region`, `Selection`, `Dimensions`, `Tool`, `BinaryMask`, `MaskPolarity`, `Skeleton`,
@@ -193,13 +197,15 @@ cargo run -p piwo-cli -- --help
 cargo bench -p piwo-analysis
 ```
 
-## Git
+## Git (ustalenia PIWO40)
 
-- Commity w formacie Conventional Commits, zakres to identyfikator zadania:
+- Gałęzie (po angielsku, `kebab-case`): `PIWOnn-short-description` (np. `PIWO12-new-document`). Jedna gałąź i jeden PR do `master` na jedno User Story.
+- Commity po angielsku w formacie Conventional Commits, tryb rozkazujący (*imperative*), bez kropki na końcu, do 72 znaków:
+  `<type>(PIWOnn): <imperative summary>` (`type`: `feat`, `fix`, `refactor`, `test`, `docs`, `perf`, `chore`), np.
   `feat(PIWO04): add flood fill on active layer`, `fix(PIWO34): drop stale analysis result`,
   `test(PIWO22): cover thinning on boundary objects`, `docs(PIWO38): add ADR for GUI framework`.
-  Ostateczny format ustala PIWO40; zmiany wpisz tutaj.
-- Gałęzie: `PIWOnn-krotki-opis`. Jedna gałąź i jeden PR na jedno User Story, gdy to możliwe.
+  Dla zmian przekrojowych zakres to zadanie zespołowe (`PIWO38`, `PIWO39`, `PIWO40`) lub techniczny (`workspace`, `ci`).
+- Pull Request do `master` wymaga przejścia CI (`fmt --check`, `clippy -D warnings`, `test`) oraz review min. 1 osoby z zespołu.
 - Nie commituj `target/` ani dużych plików binarnych poza `assets/`.
 
 ## Dokumentacja
