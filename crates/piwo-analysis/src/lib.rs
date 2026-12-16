@@ -5,3 +5,26 @@
 //! Independent of `LevelMap` and other workspace crates.
 
 #![forbid(unsafe_code)]
+
+mod descriptor;
+mod error;
+mod feature_point;
+mod mask;
+mod pipeline;
+mod skeleton;
+
+pub use descriptor::Descriptor;
+pub use error::AnalysisError;
+pub use feature_point::{
+    CLOCKWISE_NEIGHBOR_OFFSETS, CrossingNumber, FeaturePoint, FeaturePointCategory,
+    LocalClassification, clockwise_neighbors, compute_crossing_number, inspect_skeleton_point,
+};
+pub use mask::{
+    BinaryMask, BoundaryConvention, CoordinateTransform, MaskPolarity, mask_from_ascii,
+};
+pub use pipeline::{
+    AnalysisPipeline, AnalysisResult, AnalysisSettings, CrossingNumberClassifier,
+    FeaturePointClassifier, MaskPreprocessor, NoOpPreprocessor, PassThroughThinning,
+    ThinningMethod, check_cancelled,
+};
+pub use skeleton::Skeleton;
