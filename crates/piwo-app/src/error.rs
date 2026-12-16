@@ -1,10 +1,12 @@
 //! User-facing application errors formatted in Polish for GUI and CLI presentation.
 
+use piwo_analysis::AnalysisError;
 use piwo_domain::DomainError;
+use piwo_io::IoError;
 use thiserror::Error;
 
 /// Errors returned by `piwo-app` use cases, with Polish user-facing descriptions.
-#[derive(Debug, Clone, PartialEq, Eq, Error)]
+#[derive(Debug, Error)]
 pub enum AppError {
     /// Width or height text field could not be parsed as an integer.
     #[error("Szerokość i wysokość muszą być poprawnymi liczbami całkowitymi.")]
@@ -26,10 +28,52 @@ pub enum AppError {
     #[error("Brak otwartego dokumentu Level Map.")]
     NoOpenDocument,
 
+    /// Unknown method name passed in CLI or configuration.
+    #[error("Nieznana metoda analizy: „{0}”.")]
+    UnknownAnalysisMethod(String),
+
     /// Underlying domain validation error.
     #[error("Błąd walidacji modelu: {0}")]
     Domain(DomainError),
+
+    /// Underlying geometry analysis error.
+    #[error("Błąd analizy geometrii: {0}")]
+    Analysis(#[from] AnalysisError),
+
+    /// Underlying file or serialization error.
+    #[error("Błąd operacji wejścia/wyjścia: {0}")]
+    Io(#[from] IoError),
 }
+
+impl PartialEq for AppError {
+    fn eq(&self, other: &Self) -> bool {
+        match (self, other) {
+            (Self::InvalidDimensionFormat, Self::InvalidDimensionFormat)
+            | (Self::EmptyName, Self::EmptyName)
+            | (Self::NoOpenDocument, Self::NoOpenDocument) => true,
+            (
+                Self::NonPositiveDimensions {
+                    width: w1,
+                    height: h1,
+                },
+                Self::NonPositiveDimensions {
+                    width: w2,
+                    height: h2,
+                },
+            ) => w1 == w2 && h1 == h2,
+            (Self::DimensionsTooLarge { max: m1 }, Self::DimensionsTooLarge { max: m2 }) => {
+                m1 == m2
+            }
+            (Self::UnknownAnalysisMethod(a), Self::UnknownAnalysisMethod(b)) => a == b,
+            (Self::Domain(a), Self::Domain(b)) => a == b,
+            (Self::Analysis(a), Self::Analysis(b)) => a == b,
+            (Self::Io(a), Self::Io(b)) => a.to_string() == b.to_string(),
+            _ => false,
+        }
+    }
+}
+
+impl Eq for AppError {}
 
 impl From<DomainError> for AppError {
     fn from(err: DomainError) -> Self {
