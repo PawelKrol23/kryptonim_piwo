@@ -1,0 +1,15 @@
+[package]
+name = "piwo-analysis"
+description = "Binary Mask, Preprocessing, Segmentation, Thinning, Crossing Number, Feature Point, Descriptor, Map Similarity, Route"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+# Tylko serde i thiserror. Każda inna zależność wymaga ADR (AGENTS.md).
+[dependencies]
+serde.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+proptest.workspace = true
+criterion.workspace = true

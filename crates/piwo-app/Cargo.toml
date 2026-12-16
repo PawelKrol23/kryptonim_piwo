@@ -1,0 +1,18 @@
+[package]
+name = "piwo-app"
+description = "Przypadki użycia, konwersja Level Map -> Binary Mask, worker analizy, Map Library"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+piwo-domain.workspace = true
+piwo-analysis.workspace = true
+piwo-io.workspace = true
+serde.workspace = true
+thiserror.workspace = true
+chrono.workspace = true
+directories.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true

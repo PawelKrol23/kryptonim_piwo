@@ -1,0 +1,11 @@
+[package]
+name = "piwo-cli"
+description = "Analiza Level Map bez okna (PIWO21)"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+piwo-app.workspace = true
+anyhow.workspace = true
+clap.workspace = true
