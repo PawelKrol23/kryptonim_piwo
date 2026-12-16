@@ -153,6 +153,47 @@ impl LevelMap {
         Ok(Some(self.bump_version()))
     }
 
+    /// Atomically adds a new empty `Layer` to the document, incrementing `version`.
+    pub fn add_layer(
+        &mut self,
+        name: impl Into<String>,
+        kind: LayerKind,
+    ) -> Result<(LayerId, MapChanged), DomainError> {
+        let next_order = u32::try_from(self.layers.len()).unwrap_or(u32::MAX);
+        let layer = Layer::new_empty(name, kind, next_order, self.dimensions)?;
+        let id = layer.id();
+        self.layers.push(layer);
+        let event = self.bump_version();
+        Ok((id, event))
+    }
+
+    /// Switches the active `Layer` to `layer_id` if present in the document.
+    pub fn set_active_layer(&mut self, layer_id: LayerId) -> Result<(), DomainError> {
+        if self.layer(layer_id).is_none() {
+            return Err(DomainError::LayerNotFound(layer_id));
+        }
+        self.active_layer_id = layer_id;
+        Ok(())
+    }
+
+    /// Atomically places or clears a `PlacedElement` on the specified `Layer` at `(x, y)`.
+    pub fn set_cell(
+        &mut self,
+        layer_id: LayerId,
+        x: u32,
+        y: u32,
+        element: Option<PlacedElement>,
+    ) -> Result<MapChanged, DomainError> {
+        let layer = self
+            .layers
+            .iter_mut()
+            .find(|layer| layer.id() == layer_id)
+            .ok_or(DomainError::LayerNotFound(layer_id))?;
+
+        layer.set_element(x, y, element)?;
+        Ok(self.bump_version())
+    }
+
     /// Atomically places or clears a `PlacedElement` on the active `Layer` at `(x, y)`.
     pub fn set_cell_on_active_layer(
         &mut self,
@@ -161,14 +202,7 @@ impl LevelMap {
         element: Option<PlacedElement>,
     ) -> Result<MapChanged, DomainError> {
         let active_id = self.active_layer_id;
-        let layer = self
-            .layers
-            .iter_mut()
-            .find(|layer| layer.id() == active_id)
-            .ok_or(DomainError::LayerNotFound(active_id))?;
-
-        layer.set_element(x, y, element)?;
-        Ok(self.bump_version())
+        self.set_cell(active_id, x, y, element)
     }
 
     fn bump_version(&mut self) -> MapChanged {
