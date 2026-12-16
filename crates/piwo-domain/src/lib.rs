@@ -1,6 +1,6 @@
-//! Model domeny: Level Map, Layer, Grid, Cell, Placed Element, Structure, Tool,
-//! Flood Fill, tabela wariantów terenu, historia undo/redo.
+//! Domain model: `LevelMap`, `Layer`, `Grid`, `Cell`, `PlacedElement`, `Structure`, `Tool`,
+//! `FloodFill`, terrain variant lookup table, and undo/redo history.
 //!
-//! Nie zależy od innych crate'ów workspace.
+//! Does not depend on any other workspace crates.
 
 #![forbid(unsafe_code)]

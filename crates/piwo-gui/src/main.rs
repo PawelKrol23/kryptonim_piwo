@@ -1,4 +1,4 @@
-//! Binarka GUI (eframe/egui). Tylko wywołuje `piwo-app` i rysuje stan.
+//! GUI binary (`eframe`/`egui`). Delegates all logic to `piwo-app` and renders state.
 
 #![forbid(unsafe_code)]
 
