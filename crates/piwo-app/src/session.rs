@@ -1,20 +1,24 @@
 //! Editor session state, `LevelMap` lifecycle (`PIWO12`), and mask source control (`PIWO17`).
 
-use piwo_analysis::{BinaryMask, MaskPolarity};
+use std::sync::atomic::AtomicBool;
+
+use piwo_analysis::{AnalysisResult, BinaryMask, MaskPolarity};
 use piwo_domain::{
     DEFAULT_MAP_NAME, Dimensions, DomainError, LayerId, LayerKind, LevelMap, MAX_DIMENSION,
     MapChanged, PlacedElement, Selection,
 };
 
+use crate::analysis::{BuiltinThinning, analyze_level_map};
 use crate::error::AppError;
 use crate::mask_conversion::{MaskConversionSource, convert_level_map_to_mask};
 
-/// Stateful application facade managing the currently open `LevelMap` document and
-/// `BinaryMask` conversion settings.
+/// Stateful application facade managing the currently open `LevelMap` document,
+/// `BinaryMask` conversion settings, and latest `AnalysisResult`.
 #[derive(Debug, Default)]
 pub struct EditorSession {
     current_map: Option<LevelMap>,
     mask_source: MaskConversionSource,
+    last_analysis: Option<AnalysisResult>,
 }
 
 impl EditorSession {
@@ -61,6 +65,7 @@ impl EditorSession {
         };
         let polarity = self.mask_source.polarity;
         self.mask_source = MaskConversionSource::for_map(&new_map, polarity);
+        self.last_analysis = None;
         self.current_map = Some(new_map);
         Ok(event)
     }
@@ -182,6 +187,44 @@ impl EditorSession {
     pub fn current_binary_mask(&self) -> Result<BinaryMask, AppError> {
         let map = self.current_map.as_ref().ok_or(AppError::NoOpenDocument)?;
         convert_level_map_to_mask(map, &self.mask_source)
+    }
+
+    /// Returns the most recent `AnalysisResult`, if analysis has been executed.
+    #[must_use]
+    pub const fn last_analysis(&self) -> Option<&AnalysisResult> {
+        self.last_analysis.as_ref()
+    }
+
+    /// Returns `true` if `last_analysis` exists and matches the open map's ID, version,
+    /// and current `MaskPolarity`.
+    #[must_use]
+    pub fn is_last_analysis_current(&self) -> bool {
+        let (Some(map), Some(res)) = (&self.current_map, &self.last_analysis) else {
+            return false;
+        };
+        res.source_id == map.id().to_string()
+            && res.source_version == map.version()
+            && res.settings.polarity == self.mask_source.polarity
+    }
+
+    /// Runs `GuoHallThinning` and `CrossingNumber` classification on the current `mask_source`
+    /// (`PIWO06` when `MaskPolarity::Terrain`, `PIWO02` when `MaskPolarity::FreeSpace`).
+    pub fn run_current_analysis(&mut self) -> Result<&AnalysisResult, AppError> {
+        let map = self.current_map.as_ref().ok_or(AppError::NoOpenDocument)?;
+        let cancel = AtomicBool::new(false);
+        let result = analyze_level_map(map, &self.mask_source, BuiltinThinning::GuoHall, &cancel)?;
+        self.last_analysis = Some(result);
+        Ok(self
+            .last_analysis
+            .as_ref()
+            .unwrap_or_else(|| unreachable!("analysis result was just stored")))
+    }
+
+    /// Forces `MaskPolarity::Terrain` on `mask_source` and computes occupied-terrain
+    /// `Skeleton` and `FeaturePoint` results (`PIWO06`).
+    pub fn run_occupied_terrain_analysis(&mut self) -> Result<&AnalysisResult, AppError> {
+        self.mask_source.polarity = MaskPolarity::Terrain;
+        self.run_current_analysis()
     }
 }
 

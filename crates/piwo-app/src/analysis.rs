@@ -1,29 +1,35 @@
-//! Headless analysis execution facade decoupled from any graphical window (`PIWO21`).
+//! Headless analysis execution and `LevelMap` terrain/free-space analysis (`PIWO06`, `PIWO21`).
 
+use std::collections::BTreeSet;
 use std::fmt::Write as _;
 use std::path::Path;
 use std::sync::atomic::AtomicBool;
 
 use piwo_analysis::{
     AnalysisPipeline, AnalysisResult, BinaryMask, CrossingNumberClassifier, FeaturePointCategory,
-    MaskPolarity, NoOpPreprocessor, PassThroughThinning, mask_from_ascii,
+    GuoHallThinning, MaskPolarity, NoOpPreprocessor, PassThroughThinning, mask_from_ascii,
 };
+use piwo_domain::{LayerId, LevelMap, Selection};
 use piwo_io::{read_ascii_mask_file, serialize_analysis_result_json};
 
 use crate::error::AppError;
+use crate::mask_conversion::{MaskConversionSource, convert_level_map_to_mask};
 
-/// Built-in selectable `ThinningMethod` identifiers for headless runs.
+/// Built-in selectable `ThinningMethod` identifiers for headless and editor runs.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum BuiltinThinning {
-    /// Identity adapter wrapping an already-thin 1px mask as a `Skeleton`.
+    /// Parallel two-subiteration 8-connected Guo–Hall (1989) thinning (`PIWO06`).
     #[default]
+    GuoHall,
+    /// Identity adapter wrapping an already-thin 1px mask as a `Skeleton` (`PIWO21`).
     PassThrough,
 }
 
 impl BuiltinThinning {
-    /// Parses a method name (`"pass-through"`).
+    /// Parses a method name (`"guo-hall"` or `"pass-through"`).
     pub fn from_name(name: &str) -> Result<Self, AppError> {
         match name.trim() {
+            GuoHallThinning::METHOD_NAME => Ok(Self::GuoHall),
             "pass-through" => Ok(Self::PassThrough),
             other => Err(AppError::UnknownAnalysisMethod(other.to_owned())),
         }
@@ -46,7 +52,7 @@ impl Default for HeadlessAnalysisOptions {
             source_id: "headless-mask".to_owned(),
             source_version: 0,
             polarity: MaskPolarity::Terrain,
-            thinning: BuiltinThinning::PassThrough,
+            thinning: BuiltinThinning::GuoHall,
             include_path_points: false,
         }
     }
@@ -76,6 +82,18 @@ pub fn run_headless_mask_analysis(
         CrossingNumberClassifier::with_include_path_points(options.include_path_points);
 
     match options.thinning {
+        BuiltinThinning::GuoHall => {
+            let thinning = GuoHallThinning;
+            let pipeline = AnalysisPipeline::new(&preprocessor, &thinning, &classifier);
+            run_mask_analysis_with(
+                options.source_id.clone(),
+                options.source_version,
+                options.polarity,
+                mask,
+                &pipeline,
+                cancel,
+            )
+        }
         BuiltinThinning::PassThrough => {
             let thinning = PassThroughThinning;
             let pipeline = AnalysisPipeline::new(&preprocessor, &thinning, &classifier);
@@ -89,6 +107,41 @@ pub fn run_headless_mask_analysis(
             )
         }
     }
+}
+
+/// Converts a `LevelMap` snapshot into a `BinaryMask` according to `source` and executes
+/// thinning and `CrossingNumber` classification (`PIWO02` / `PIWO06` shared engine).
+pub fn analyze_level_map(
+    map: &LevelMap,
+    source: &MaskConversionSource,
+    thinning: BuiltinThinning,
+    cancel: &AtomicBool,
+) -> Result<AnalysisResult, AppError> {
+    let mask = convert_level_map_to_mask(map, source)?;
+    let options = HeadlessAnalysisOptions {
+        source_id: map.id().to_string(),
+        source_version: map.version(),
+        polarity: source.polarity,
+        thinning,
+        include_path_points: false,
+    };
+    run_headless_mask_analysis(&mask, &options, cancel)
+}
+
+/// Computes `Skeleton` and `FeaturePoint` results for the occupied-terrain mask of the
+/// selected `Layer`s in `map` (`PIWO06`).
+pub fn analyze_occupied_terrain(
+    map: &LevelMap,
+    selected_layers: BTreeSet<LayerId>,
+    selection: Option<Selection>,
+    cancel: &AtomicBool,
+) -> Result<AnalysisResult, AppError> {
+    let source = MaskConversionSource {
+        selection,
+        selected_layers,
+        polarity: MaskPolarity::Terrain,
+    };
+    analyze_level_map(map, &source, BuiltinThinning::GuoHall, cancel)
 }
 
 /// Parses an ASCII `#`/`.` mask string and runs headless analysis without creating a window.
@@ -155,6 +208,7 @@ pub fn format_analysis_result_text(result: &AnalysisResult) -> String {
     );
 
     for fp in &result.feature_points {
+        let (doc_x, doc_y) = fp.document_coords(result.transform);
         let category_pl = match fp.category {
             FeaturePointCategory::Isolated => "Izolowany (Isolated)",
             FeaturePointCategory::Endpoint => "Zakończenie (Endpoint)",
@@ -165,9 +219,11 @@ pub fn format_analysis_result_text(result: &AnalysisResult) -> String {
         let boundary_tag = if fp.at_boundary { " [brzeg]" } else { "" };
         let _ = writeln!(
             out,
-            "  - ({}, {}): CN={}, {}{}",
+            "  - maska=({}, {}), dokument=({}, {}): CN={}, {}{}",
             fp.x,
             fp.y,
+            doc_x,
+            doc_y,
             fp.crossing_number.value(),
             category_pl,
             boundary_tag
@@ -223,15 +279,17 @@ mod tests {
 
     #[test]
     fn runs_headless_analysis_and_swaps_methods_via_contract() {
+        // Genuine 1px-wide cross: already thin, so Guo-Hall must preserve it.
         let ascii = "
-            .....
             ..#..
-            .###.
             ..#..
-            .....
+            #####
+            ..#..
+            ..#..
         ";
         let options = HeadlessAnalysisOptions::default();
         let baseline = run_headless_ascii_analysis(ascii, &options).unwrap();
+        assert_eq!(baseline.settings.thinning_method, "guo-hall");
         assert_eq!(baseline.feature_points.len(), 5); // 4 endpoints + 1 crossing (CN=4)
 
         // Replace both preprocessor and thinning through explicit trait contracts

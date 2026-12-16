@@ -70,8 +70,40 @@ fn runs_analysis_and_outputs_json() {
 
     let stdout = String::from_utf8(output.stdout).unwrap();
     assert!(stdout.contains("\"polarity\": \"FreeSpace\""));
-    assert!(stdout.contains("\"thinning_method\": \"pass-through\""));
+    assert!(stdout.contains("\"thinning_method\": \"guo-hall\""));
     assert!(stdout.contains("\"category\": \"Isolated\""));
+}
+
+#[test]
+fn thins_thick_terrain_mask_with_guo_hall_in_cli() {
+    let mut child = headless_command()
+        .args(["analyze", "--input", "-", "--thinning", "guo-hall"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+
+    child
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(
+            b".........\n\
+              .#######.\n\
+              .#######.\n\
+              .#######.\n\
+              .........\n",
+        )
+        .unwrap();
+
+    let output = child.wait_with_output().unwrap();
+    assert!(output.status.success());
+
+    let stdout = String::from_utf8(output.stdout).unwrap();
+    assert!(stdout.contains("thinning=guo-hall"));
+    assert!(stdout.contains("Punkty charakterystyczne (2):"));
+    assert!(stdout.contains("CN=1, Zakończenie (Endpoint)"));
 }
 
 #[test]
