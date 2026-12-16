@@ -7,6 +7,7 @@
 
 mod analysis;
 mod error;
+mod mask_conversion;
 mod session;
 
 pub use analysis::{
@@ -15,6 +16,10 @@ pub use analysis::{
     run_headless_mask_analysis, run_mask_analysis_with,
 };
 pub use error::AppError;
+pub use mask_conversion::{
+    MaskConversionSource, convert_level_map_to_mask, format_binary_mask_preview,
+    format_mask_zero_one_matrix,
+};
 pub use piwo_analysis::{
     AnalysisError, AnalysisPipeline, AnalysisResult, AnalysisSettings, BinaryMask,
     BoundaryConvention, CLOCKWISE_NEIGHBOR_OFFSETS, CoordinateTransform, CrossingNumber,
@@ -25,7 +30,7 @@ pub use piwo_analysis::{
 };
 pub use piwo_domain::{
     Cell, DEFAULT_MAP_NAME, DEFAULT_TERRAIN_LAYER_NAME, Dimensions, GameplayObject, Grid, Layer,
-    LayerId, LayerKind, LevelMap, MAX_DIMENSION, MapChanged, ObjectType, PlacedElement,
+    LayerId, LayerKind, LevelMap, MAX_DIMENSION, MapChanged, ObjectType, PlacedElement, Selection,
     TerrainElement,
 };
 pub use session::EditorSession;

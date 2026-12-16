@@ -1,28 +1,39 @@
-//! Editor session state and `LevelMap` lifecycle use cases (PIWO12).
+//! Editor session state, `LevelMap` lifecycle (`PIWO12`), and mask source control (`PIWO17`).
 
+use piwo_analysis::{BinaryMask, MaskPolarity};
 use piwo_domain::{
-    DEFAULT_MAP_NAME, Dimensions, LevelMap, MAX_DIMENSION, MapChanged, PlacedElement,
+    DEFAULT_MAP_NAME, Dimensions, DomainError, LayerId, LayerKind, LevelMap, MAX_DIMENSION,
+    MapChanged, PlacedElement, Selection,
 };
 
 use crate::error::AppError;
+use crate::mask_conversion::{MaskConversionSource, convert_level_map_to_mask};
 
-/// Stateful application facade managing the currently open `LevelMap` document.
+/// Stateful application facade managing the currently open `LevelMap` document and
+/// `BinaryMask` conversion settings.
 #[derive(Debug, Default)]
 pub struct EditorSession {
     current_map: Option<LevelMap>,
+    mask_source: MaskConversionSource,
 }
 
 impl EditorSession {
     /// Creates an `EditorSession` with no open document.
     #[must_use]
-    pub const fn new() -> Self {
-        Self { current_map: None }
+    pub fn new() -> Self {
+        Self::default()
     }
 
     /// Returns a read-only reference to the currently open `LevelMap`, if any.
     #[must_use]
     pub const fn current_map(&self) -> Option<&LevelMap> {
         self.current_map.as_ref()
+    }
+
+    /// Returns the active `MaskConversionSource` configuration.
+    #[must_use]
+    pub const fn mask_source(&self) -> &MaskConversionSource {
+        &self.mask_source
     }
 
     /// Creates a new empty `LevelMap` with the default name and positive signed dimensions.
@@ -48,6 +59,8 @@ impl EditorSession {
             map_id: new_map.id(),
             version: new_map.version(),
         };
+        let polarity = self.mask_source.polarity;
+        self.mask_source = MaskConversionSource::for_map(&new_map, polarity);
         self.current_map = Some(new_map);
         Ok(event)
     }
@@ -67,6 +80,33 @@ impl EditorSession {
         self.create_new_map_named(name, width, height)
     }
 
+    /// Adds a new empty `Layer` to the open document. If it is a `LayerKind::Terrain` layer,
+    /// selects it for `BinaryMask` conversion by default.
+    pub fn add_layer(
+        &mut self,
+        name: impl Into<String>,
+        kind: LayerKind,
+    ) -> Result<(LayerId, MapChanged), AppError> {
+        let map = self.current_map.as_mut().ok_or(AppError::NoOpenDocument)?;
+        let (layer_id, event) = map.add_layer(name, kind)?;
+        if kind == LayerKind::Terrain {
+            self.mask_source.selected_layers.insert(layer_id);
+        }
+        Ok((layer_id, event))
+    }
+
+    /// Places or clears an element on the specified `Layer` of the open `LevelMap`.
+    pub fn set_cell(
+        &mut self,
+        layer_id: LayerId,
+        x: u32,
+        y: u32,
+        element: Option<PlacedElement>,
+    ) -> Result<MapChanged, AppError> {
+        let map = self.current_map.as_mut().ok_or(AppError::NoOpenDocument)?;
+        Ok(map.set_cell(layer_id, x, y, element)?)
+    }
+
     /// Places or clears an element on the active layer of the open `LevelMap`.
     pub fn set_cell_on_active_layer(
         &mut self,
@@ -77,6 +117,71 @@ impl EditorSession {
         let map = self.current_map.as_mut().ok_or(AppError::NoOpenDocument)?;
         let event = map.set_cell_on_active_layer(x, y, element)?;
         Ok(event)
+    }
+
+    /// Changes `MaskPolarity` (`Terrain` vs `FreeSpace`) for `BinaryMask` conversion.
+    pub fn set_mask_polarity(&mut self, polarity: MaskPolarity) {
+        self.mask_source.polarity = polarity;
+    }
+
+    /// Includes or excludes `layer_id` from `BinaryMask` conversion.
+    pub fn set_layer_selected_for_mask(
+        &mut self,
+        layer_id: LayerId,
+        selected: bool,
+    ) -> Result<(), AppError> {
+        let map = self.current_map.as_ref().ok_or(AppError::NoOpenDocument)?;
+        if map.layer(layer_id).is_none() {
+            return Err(DomainError::LayerNotFound(layer_id).into());
+        }
+        if selected {
+            self.mask_source.selected_layers.insert(layer_id);
+        } else {
+            self.mask_source.selected_layers.remove(&layer_id);
+        }
+        Ok(())
+    }
+
+    /// Clears any rectangular sub-region `Selection`, reverting mask conversion to full map bounds.
+    pub fn clear_mask_selection(&mut self) {
+        self.mask_source.selection = None;
+    }
+
+    /// Sets a validated rectangular `Selection` for `BinaryMask` conversion.
+    pub fn set_mask_selection(
+        &mut self,
+        x: i64,
+        y: i64,
+        width: i64,
+        height: i64,
+    ) -> Result<Selection, AppError> {
+        let map = self.current_map.as_ref().ok_or(AppError::NoOpenDocument)?;
+        let selection = Selection::try_from_signed(x, y, width, height, map.dimensions())?;
+        self.mask_source.selection = Some(selection);
+        Ok(selection)
+    }
+
+    /// Parses raw text inputs for `(x, y, width, height)` and sets `mask_source.selection`.
+    ///
+    /// Invalid values leave the previous `Selection` and open `LevelMap` untouched.
+    pub fn set_mask_selection_from_text(
+        &mut self,
+        x_text: &str,
+        y_text: &str,
+        width_text: &str,
+        height_text: &str,
+    ) -> Result<Selection, AppError> {
+        let x = parse_selection_int(x_text)?;
+        let y = parse_selection_int(y_text)?;
+        let width = parse_selection_int(width_text)?;
+        let height = parse_selection_int(height_text)?;
+        self.set_mask_selection(x, y, width, height)
+    }
+
+    /// Converts the currently open `LevelMap` into a `BinaryMask` using `self.mask_source`.
+    pub fn current_binary_mask(&self) -> Result<BinaryMask, AppError> {
+        let map = self.current_map.as_ref().ok_or(AppError::NoOpenDocument)?;
+        convert_level_map_to_mask(map, &self.mask_source)
     }
 }
 
@@ -106,6 +211,16 @@ fn parse_dimension_input(raw: &str) -> Result<i64, AppError> {
     }
 }
 
+fn parse_selection_int(raw: &str) -> Result<i64, AppError> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Err(AppError::InvalidSelectionFormat);
+    }
+    trimmed
+        .parse::<i64>()
+        .map_err(|_| AppError::InvalidSelectionFormat)
+}
+
 #[cfg(test)]
 mod tests {
     use piwo_domain::{LayerKind, PlacedElement, TerrainElement};
@@ -130,6 +245,12 @@ mod tests {
         assert!(map.is_empty());
         assert_eq!(map.layers().len(), 1);
         assert_eq!(map.layers()[0].kind(), LayerKind::Terrain);
+        assert!(
+            session
+                .mask_source()
+                .selected_layers
+                .contains(&map.layers()[0].id())
+        );
     }
 
     #[test]
@@ -148,7 +269,6 @@ mod tests {
 
         let original_snapshot = session.current_map().unwrap().clone();
 
-        // Zero width
         assert_eq!(
             session.create_new_map_from_text("Inna", "0", "10"),
             Err(AppError::NonPositiveDimensions {
@@ -158,7 +278,6 @@ mod tests {
         );
         assert_eq!(session.current_map(), Some(&original_snapshot));
 
-        // Negative height
         assert_eq!(
             session.create_new_map_from_text("Inna", "15", "-8"),
             Err(AppError::NonPositiveDimensions {
@@ -168,28 +287,24 @@ mod tests {
         );
         assert_eq!(session.current_map(), Some(&original_snapshot));
 
-        // Non-numeric text
         assert_eq!(
             session.create_new_map_from_text("Inna", "abc", "10"),
             Err(AppError::InvalidDimensionFormat)
         );
         assert_eq!(session.current_map(), Some(&original_snapshot));
 
-        // Empty text
         assert_eq!(
             session.create_new_map_from_text("Inna", "", "10"),
             Err(AppError::InvalidDimensionFormat)
         );
         assert_eq!(session.current_map(), Some(&original_snapshot));
 
-        // Oversized integer
         assert_eq!(
             session.create_new_map_from_text("Inna", "99999999999999999999999999", "10"),
             Err(AppError::DimensionsTooLarge { max: MAX_DIMENSION })
         );
         assert_eq!(session.current_map(), Some(&original_snapshot));
 
-        // Blank document name
         assert_eq!(
             session.create_new_map_from_text("   ", "16", "16"),
             Err(AppError::EmptyName)

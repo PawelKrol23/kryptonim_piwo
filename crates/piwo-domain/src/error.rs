@@ -35,4 +35,17 @@ pub enum DomainError {
     /// Attempted to place an element incompatible with the target `LayerKind`.
     #[error("element category is incompatible with layer kind {expected:?}")]
     IncompatibleLayerKind { expected: LayerKind },
+
+    /// Rectangular `Selection` extends outside `LevelMap` `Dimensions`.
+    #[error(
+        "selection (x={x}, y={y}, {width}x{height}) exceeds map dimensions {map_width}x{map_height}"
+    )]
+    SelectionOutOfBounds {
+        x: i64,
+        y: i64,
+        width: u32,
+        height: u32,
+        map_width: u32,
+        map_height: u32,
+    },
 }

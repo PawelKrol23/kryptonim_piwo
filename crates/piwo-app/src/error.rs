@@ -12,6 +12,23 @@ pub enum AppError {
     #[error("Szerokość i wysokość muszą być poprawnymi liczbami całkowitymi.")]
     InvalidDimensionFormat,
 
+    /// Selection coordinate or size field could not be parsed as an integer.
+    #[error("Współrzędne i wymiary zaznaczenia (Selection) muszą być liczbami całkowitymi.")]
+    InvalidSelectionFormat,
+
+    /// Rectangular `Selection` extends outside `LevelMap` `Dimensions`.
+    #[error(
+        "Zaznaczenie (x={x}, y={y}, {width} × {height}) wykracza poza wymiary mapy ({map_width} × {map_height})."
+    )]
+    SelectionOutOfBounds {
+        x: i64,
+        y: i64,
+        width: u32,
+        height: u32,
+        map_width: u32,
+        map_height: u32,
+    },
+
     /// Width or height is zero or negative.
     #[error("Wymiary mapy muszą być dodatnie (większe od zera), podano: {width} × {height}.")]
     NonPositiveDimensions { width: i64, height: i64 },
@@ -49,8 +66,27 @@ impl PartialEq for AppError {
     fn eq(&self, other: &Self) -> bool {
         match (self, other) {
             (Self::InvalidDimensionFormat, Self::InvalidDimensionFormat)
+            | (Self::InvalidSelectionFormat, Self::InvalidSelectionFormat)
             | (Self::EmptyName, Self::EmptyName)
             | (Self::NoOpenDocument, Self::NoOpenDocument) => true,
+            (
+                Self::SelectionOutOfBounds {
+                    x: x1,
+                    y: y1,
+                    width: w1,
+                    height: h1,
+                    map_width: mw1,
+                    map_height: mh1,
+                },
+                Self::SelectionOutOfBounds {
+                    x: x2,
+                    y: y2,
+                    width: w2,
+                    height: h2,
+                    map_width: mw2,
+                    map_height: mh2,
+                },
+            ) => x1 == x2 && y1 == y2 && w1 == w2 && h1 == h2 && mw1 == mw2 && mh1 == mh2,
             (
                 Self::NonPositiveDimensions {
                     width: w1,
@@ -83,6 +119,21 @@ impl From<DomainError> for AppError {
             }
             DomainError::DimensionsTooLarge { max, .. } => Self::DimensionsTooLarge { max },
             DomainError::EmptyName => Self::EmptyName,
+            DomainError::SelectionOutOfBounds {
+                x,
+                y,
+                width,
+                height,
+                map_width,
+                map_height,
+            } => Self::SelectionOutOfBounds {
+                x,
+                y,
+                width,
+                height,
+                map_width,
+                map_height,
+            },
             other => Self::Domain(other),
         }
     }
