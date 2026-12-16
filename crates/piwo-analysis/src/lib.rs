@@ -12,6 +12,7 @@ mod feature_point;
 mod mask;
 mod pipeline;
 mod skeleton;
+mod thinning;
 
 pub use descriptor::Descriptor;
 pub use error::AnalysisError;
@@ -28,3 +29,4 @@ pub use pipeline::{
     ThinningMethod, check_cancelled,
 };
 pub use skeleton::Skeleton;
+pub use thinning::{GuoHallThinning, count_connected_components_8, count_enclosed_holes_4};

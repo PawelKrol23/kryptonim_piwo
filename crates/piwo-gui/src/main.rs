@@ -4,8 +4,9 @@
 
 use eframe::egui;
 use piwo_app::{
-    BinaryMask, DEFAULT_MAP_NAME, EditorSession, LayerId, LayerKind, LevelMap, MAX_DIMENSION,
-    MaskPolarity, PlacedElement, Selection, format_mask_zero_one_matrix,
+    AnalysisResult, BinaryMask, DEFAULT_MAP_NAME, EditorSession, FeaturePointCategory, LayerId,
+    LayerKind, LevelMap, MAX_DIMENSION, MaskPolarity, PlacedElement, Selection,
+    format_mask_zero_one_matrix,
 };
 
 /// Maximum cell count rendered as full text `0`/`1` digits at once before cropping text preview.
@@ -84,11 +85,27 @@ impl MaskSelectionForm {
     }
 }
 
+#[derive(Debug, Clone, Copy)]
+struct OverlayVisibility {
+    show_skeleton: bool,
+    show_feature_points: bool,
+}
+
+impl Default for OverlayVisibility {
+    fn default() -> Self {
+        Self {
+            show_skeleton: true,
+            show_feature_points: true,
+        }
+    }
+}
+
 struct PiwoApp {
     session: EditorSession,
     new_doc_dialog: NewDocumentDialog,
     selection_form: MaskSelectionForm,
-    show_mask_preview: bool,
+    show_analysis_panel: bool,
+    overlays: OverlayVisibility,
     status_message: Option<String>,
 }
 
@@ -98,7 +115,8 @@ impl Default for PiwoApp {
             session: EditorSession::new(),
             new_doc_dialog: NewDocumentDialog::default(),
             selection_form: MaskSelectionForm::default(),
-            show_mask_preview: true,
+            show_analysis_panel: true,
+            overlays: OverlayVisibility::default(),
             status_message: None,
         }
     }
@@ -109,7 +127,40 @@ impl PiwoApp {
         Self::default()
     }
 
+    fn trigger_occupied_terrain_analysis(&mut self) {
+        match self.session.run_occupied_terrain_analysis() {
+            Ok(res) => {
+                self.status_message = Some(format!(
+                    "Obliczono analizę terenu: {} px szkieletu, {} pkt charakterystycznych.",
+                    res.skeleton.pixel_count(),
+                    res.feature_points.len()
+                ));
+                self.show_analysis_panel = true;
+            }
+            Err(err) => {
+                self.status_message = Some(err.to_string());
+            }
+        }
+    }
+
+    fn trigger_current_source_analysis(&mut self) {
+        match self.session.run_current_analysis() {
+            Ok(res) => {
+                self.status_message = Some(format!(
+                    "Obliczono analizę maski: {} px szkieletu, {} pkt charakterystycznych.",
+                    res.skeleton.pixel_count(),
+                    res.feature_points.len()
+                ));
+                self.show_analysis_panel = true;
+            }
+            Err(err) => {
+                self.status_message = Some(err.to_string());
+            }
+        }
+    }
+
     fn render_top_bar(&mut self, ui: &mut egui::Ui) {
+        let mut run_terrain = false;
         egui::Panel::top("top_toolbar").show(ui, |ui| {
             ui.horizontal(|ui| {
                 if ui.button("Nowa mapa…").clicked() {
@@ -118,7 +169,10 @@ impl PiwoApp {
 
                 if self.session.current_map().is_some() {
                     ui.separator();
-                    ui.checkbox(&mut self.show_mask_preview, "Podgląd Binary Mask");
+                    if ui.button("Analizuj zajętość terenu").clicked() {
+                        run_terrain = true;
+                    }
+                    ui.checkbox(&mut self.show_analysis_panel, "Panel maski i analizy");
                 }
 
                 ui.separator();
@@ -143,6 +197,10 @@ impl PiwoApp {
                 }
             });
         });
+
+        if run_terrain {
+            self.trigger_occupied_terrain_analysis();
+        }
     }
 
     fn render_side_panel(&mut self, ui: &mut egui::Ui) {
@@ -154,10 +212,12 @@ impl PiwoApp {
         let mut requested_polarity = self.session.mask_source().polarity;
         let mut apply_selection = false;
         let mut clear_selection = false;
+        let mut run_terrain = false;
+        let mut run_current = false;
 
         egui::Panel::left("document_sidebar")
             .resizable(true)
-            .default_size(265.0)
+            .default_size(270.0)
             .show(ui, |ui| {
                 if let Some(map) = self.session.current_map() {
                     ui.heading("Dokument");
@@ -265,6 +325,21 @@ impl PiwoApp {
                         ui.colored_label(egui::Color32::from_rgb(220, 70, 70), err);
                     }
                 }
+
+                ui.add_space(8.0);
+                ui.separator();
+                ui.heading("Analiza struktury");
+                if ui.button("Analizuj zajętość terenu").clicked() {
+                    run_terrain = true;
+                }
+                if ui.button("Analizuj bieżącą maskę").clicked() {
+                    run_current = true;
+                }
+                ui.checkbox(&mut self.overlays.show_skeleton, "Nakładka Skeleton");
+                ui.checkbox(
+                    &mut self.overlays.show_feature_points,
+                    "Nakładka Feature Point",
+                );
             });
 
         if requested_polarity != self.session.mask_source().polarity {
@@ -280,6 +355,12 @@ impl PiwoApp {
             self.selection_form.error_message = None;
         } else if apply_selection {
             self.apply_selection_form();
+        }
+
+        if run_terrain {
+            self.trigger_occupied_terrain_analysis();
+        } else if run_current {
+            self.trigger_current_source_analysis();
         }
     }
 
@@ -299,25 +380,54 @@ impl PiwoApp {
         }
     }
 
-    fn render_mask_preview_panel(&self, ui: &mut egui::Ui) {
-        if !self.show_mask_preview || self.session.current_map().is_none() {
+    fn render_right_analysis_panel(&self, ui: &mut egui::Ui) {
+        if !self.show_analysis_panel || self.session.current_map().is_none() {
             return;
         }
 
-        egui::Panel::right("binary_mask_preview_panel")
+        egui::Panel::right("binary_mask_and_analysis_panel")
             .resizable(true)
-            .default_size(310.0)
+            .default_size(340.0)
             .show(ui, |ui| {
-                ui.heading("Podgląd Binary Mask");
+                egui::ScrollArea::vertical()
+                    .id_salt("right_analysis_vertical_scroll")
+                    .show(ui, |ui| {
+                        egui::CollapsingHeader::new("Wynik analizy (Skeleton i Feature Point)")
+                            .default_open(true)
+                            .show(ui, |ui| {
+                                if let Some(result) = self.session.last_analysis() {
+                                    render_analysis_result_details(
+                                        ui,
+                                        result,
+                                        self.session.is_last_analysis_current(),
+                                    );
+                                } else {
+                                    ui.weak(
+                                        "Brak uruchomionej analizy – kliknij „Analizuj zajętość terenu”.",
+                                    );
+                                }
+                            });
 
-                match self.session.current_binary_mask() {
-                    Ok(mask) => {
-                        render_binary_mask_details(ui, &mask, self.session.mask_source().polarity);
-                    }
-                    Err(err) => {
-                        ui.colored_label(egui::Color32::from_rgb(220, 70, 70), err.to_string());
-                    }
-                }
+                        ui.separator();
+
+                        egui::CollapsingHeader::new("Podgląd Binary Mask (0/1)")
+                            .default_open(true)
+                            .show(ui, |ui| match self.session.current_binary_mask() {
+                                Ok(mask) => {
+                                    render_binary_mask_details(
+                                        ui,
+                                        &mask,
+                                        self.session.mask_source().polarity,
+                                    );
+                                }
+                                Err(err) => {
+                                    ui.colored_label(
+                                        egui::Color32::from_rgb(220, 70, 70),
+                                        err.to_string(),
+                                    );
+                                }
+                            });
+                    });
             });
     }
 
@@ -325,7 +435,12 @@ impl PiwoApp {
         egui::CentralPanel::default().show(ui, |ui| {
             if let Some(map) = self.session.current_map() {
                 let active_selection = self.session.mask_source().selection;
-                render_level_map_grid(ui, map, active_selection);
+                let fresh_analysis = if self.session.is_last_analysis_current() {
+                    self.session.last_analysis()
+                } else {
+                    None
+                };
+                render_level_map_grid(ui, map, active_selection, fresh_analysis, self.overlays);
             } else {
                 ui.vertical_centered(|ui| {
                     ui.add_space(80.0);
@@ -444,9 +559,94 @@ impl eframe::App for PiwoApp {
         let ctx = ui.ctx().clone();
         self.render_top_bar(ui);
         self.render_side_panel(ui);
-        self.render_mask_preview_panel(ui);
+        self.render_right_analysis_panel(ui);
         self.render_central_canvas(ui);
         self.render_new_document_dialog(&ctx);
+    }
+}
+
+fn render_analysis_result_details(ui: &mut egui::Ui, result: &AnalysisResult, is_current: bool) {
+    if is_current {
+        ui.colored_label(
+            egui::Color32::from_rgb(90, 200, 120),
+            format!("Aktualny wynik (wersja mapy v{})", result.source_version),
+        );
+    } else {
+        ui.colored_label(
+            egui::Color32::from_rgb(230, 175, 70),
+            format!(
+                "Wynik nieaktualny (policzono dla v{})",
+                result.source_version
+            ),
+        );
+    }
+
+    let polarity_label = match result.settings.polarity {
+        MaskPolarity::Terrain => "Teren",
+        MaskPolarity::FreeSpace => "Wolna przestrzeń",
+    };
+
+    egui::Grid::new("analysis_result_summary_grid")
+        .num_columns(2)
+        .spacing([12.0, 4.0])
+        .show(ui, |ui| {
+            ui.label("Polaryzacja:");
+            ui.label(polarity_label);
+            ui.end_row();
+
+            ui.label("Metoda Thinning:");
+            ui.strong(&result.settings.thinning_method);
+            ui.end_row();
+
+            ui.label("Klasyfikacja CN:");
+            ui.label(&result.settings.classifier_method);
+            ui.end_row();
+
+            ui.label("Piksele Skeleton:");
+            ui.strong(result.skeleton.pixel_count().to_string());
+            ui.end_row();
+
+            ui.label("Liczba Feature Point:");
+            ui.strong(result.feature_points.len().to_string());
+            ui.end_row();
+        });
+
+    if !result.feature_points.is_empty() {
+        ui.add_space(4.0);
+        ui.label("Wykryte punkty charakterystyczne:");
+        for fp in &result.feature_points {
+            let (doc_x, doc_y) = fp.document_coords(result.transform);
+            let category_pl = match fp.category {
+                FeaturePointCategory::Isolated => "Izolowany",
+                FeaturePointCategory::Endpoint => "Zakończenie",
+                FeaturePointCategory::PathPoint => "Punkt ścieżki",
+                FeaturePointCategory::Bifurcation => "Rozgałęzienie",
+                FeaturePointCategory::Crossing => "Skrzyżowanie",
+            };
+            let boundary_tag = if fp.at_boundary { " [brzeg]" } else { "" };
+            ui.monospace(format!(
+                "({doc_x}, {doc_y}) | CN={} | {category_pl}{boundary_tag}",
+                fp.crossing_number.value()
+            ));
+        }
+    }
+
+    if result.skeleton.mask().values().len() <= MAX_FULL_TEXT_PREVIEW_CELLS {
+        ui.add_space(4.0);
+        egui::CollapsingHeader::new("Szkielet (ASCII #/.)")
+            .default_open(false)
+            .show(ui, |ui| {
+                egui::ScrollArea::horizontal()
+                    .id_salt("skeleton_ascii_scroll")
+                    .show(ui, |ui| {
+                        ui.add(
+                            egui::Label::new(
+                                egui::RichText::new(result.skeleton.to_ascii()).monospace(),
+                            )
+                            .extend(),
+                        );
+                    });
+            });
     }
 }
 
@@ -494,9 +694,8 @@ fn render_binary_mask_details(ui: &mut egui::Ui, mask: &BinaryMask, polarity: Ma
 
     if total <= MAX_FULL_TEXT_PREVIEW_CELLS {
         let matrix = format_mask_zero_one_matrix(mask);
-        egui::ScrollArea::both()
+        egui::ScrollArea::horizontal()
             .id_salt("binary_mask_01_scroll")
-            .auto_shrink([false, false])
             .show(ui, |ui| {
                 ui.add(egui::Label::new(egui::RichText::new(matrix).monospace()).extend());
             });
@@ -504,7 +703,7 @@ fn render_binary_mask_details(ui: &mut egui::Ui, mask: &BinaryMask, polarity: Ma
         let preview_w = mask.width().min(32);
         let preview_h = mask.height().min(32);
         ui.weak(format!(
-            "Maska {} × {} przekracza {} komórek – pokazano fragment 0/1 ({} × {}) od lewego górnego rogu:",
+            "Maska {} × {} przekracza {} komórek – pokazano fragment 0/1 ({} × {}):",
             mask.width(),
             mask.height(),
             MAX_FULL_TEXT_PREVIEW_CELLS,
@@ -525,16 +724,21 @@ fn render_binary_mask_details(ui: &mut egui::Ui, mask: &BinaryMask, polarity: Ma
                 snippet.push(if bit == 1 { '1' } else { '0' });
             }
         }
-        egui::ScrollArea::both()
+        egui::ScrollArea::horizontal()
             .id_salt("binary_mask_01_snippet_scroll")
-            .auto_shrink([false, false])
             .show(ui, |ui| {
                 ui.add(egui::Label::new(egui::RichText::new(snippet).monospace()).extend());
             });
     }
 }
 
-fn render_level_map_grid(ui: &mut egui::Ui, map: &LevelMap, active_selection: Option<Selection>) {
+fn render_level_map_grid(
+    ui: &mut egui::Ui,
+    map: &LevelMap,
+    active_selection: Option<Selection>,
+    analysis: Option<&AnalysisResult>,
+    overlays: OverlayVisibility,
+) {
     let dims = map.dimensions();
     let width_f = dims.width() as f32;
     let height_f = dims.height() as f32;
@@ -575,12 +779,67 @@ fn render_level_map_grid(ui: &mut egui::Ui, map: &LevelMap, active_selection: Op
                             egui::vec2(cell_px, cell_px),
                         );
                         let fill = match element {
-                            PlacedElement::Terrain(_) => egui::Color32::from_rgb(110, 145, 95),
+                            PlacedElement::Terrain(_) => egui::Color32::from_rgb(95, 130, 85),
                             PlacedElement::GameplayObject(_) => {
                                 egui::Color32::from_rgb(220, 175, 65)
                             }
                         };
                         painter.rect_filled(cell_rect, 0.0, fill);
+                    }
+                }
+            }
+
+            // Skeleton & FeaturePoint overlays mapped into document coordinates
+            if let Some(res) = analysis
+                && cell_px >= 3.0
+            {
+                if overlays.show_skeleton {
+                    let skel_w = res.skeleton.width() as usize;
+                    let inset = (cell_px * 0.25).min(4.0);
+                    for (idx, &val) in res.skeleton.mask().values().iter().enumerate() {
+                        if val == 0 {
+                            continue;
+                        }
+                        let mx = (idx % skel_w) as u32;
+                        let my = (idx / skel_w) as u32;
+                        let (doc_x, doc_y) = res.transform.to_document_coords(mx, my);
+                        let skel_rect = egui::Rect::from_min_size(
+                            rect.min
+                                + egui::vec2(
+                                    (doc_x as f32) * cell_px + inset,
+                                    (doc_y as f32) * cell_px + inset,
+                                ),
+                            egui::vec2(cell_px - 2.0 * inset, cell_px - 2.0 * inset),
+                        );
+                        painter.rect_filled(
+                            skel_rect,
+                            2.0,
+                            egui::Color32::from_rgba_unmultiplied(110, 225, 255, 210),
+                        );
+                    }
+                }
+
+                if overlays.show_feature_points {
+                    let radius = (cell_px * 0.32).clamp(2.5, 8.0);
+                    for fp in &res.feature_points {
+                        let (doc_x, doc_y) = fp.document_coords(res.transform);
+                        let center = rect.min
+                            + egui::vec2(
+                                ((doc_x as f32) + 0.5) * cell_px,
+                                ((doc_y as f32) + 0.5) * cell_px,
+                            );
+                        let color = match fp.category {
+                            FeaturePointCategory::Isolated => egui::Color32::WHITE,
+                            FeaturePointCategory::Endpoint => egui::Color32::from_rgb(255, 165, 50),
+                            FeaturePointCategory::PathPoint => {
+                                egui::Color32::from_rgb(130, 210, 250)
+                            }
+                            FeaturePointCategory::Bifurcation => {
+                                egui::Color32::from_rgb(245, 85, 220)
+                            }
+                            FeaturePointCategory::Crossing => egui::Color32::from_rgb(245, 70, 70),
+                        };
+                        painter.circle_filled(center, radius, color);
                     }
                 }
             }
@@ -673,7 +932,6 @@ mod tests {
             .unwrap();
         let saved_id = app.session.current_map().unwrap().id();
 
-        // Now try submitting invalid dimensions via the dialog
         app.new_doc_dialog.open_fresh();
         app.new_doc_dialog.width_input = "-4".to_owned();
         app.new_doc_dialog.height_input = "10".to_owned();
@@ -705,12 +963,38 @@ mod tests {
         assert_eq!(mask.transform().offset_x(), 2);
         assert_eq!(mask.transform().offset_y(), 3);
 
-        // Invalid selection exceeding 10x8 records error and preserves previous 4x5 selection
         app.selection_form.width_input = "99".to_owned();
         app.apply_selection_form();
         assert!(app.selection_form.error_message.is_some());
         let preserved = app.session.current_binary_mask().unwrap();
         assert_eq!(preserved.width(), 4);
         assert_eq!(preserved.transform().offset_x(), 2);
+    }
+
+    #[test]
+    fn occupied_terrain_analysis_runs_from_gui_controller_and_tracks_freshness() {
+        let mut app = PiwoApp::new();
+        app.session.create_new_map(9, 5).unwrap();
+        for x in 1..=7 {
+            for y in 1..=3 {
+                app.session
+                    .set_cell_on_active_layer(
+                        x,
+                        y,
+                        Some(PlacedElement::Terrain(TerrainElement::new("wall"))),
+                    )
+                    .unwrap();
+            }
+        }
+
+        app.trigger_occupied_terrain_analysis();
+        assert!(app.session.is_last_analysis_current());
+        let res = app.session.last_analysis().unwrap();
+        assert_eq!(res.settings.thinning_method, "guo-hall");
+        assert_eq!(res.feature_points.len(), 2);
+
+        // Editing the document marks the cached analysis as stale
+        app.session.set_cell_on_active_layer(0, 0, None).unwrap();
+        assert!(!app.session.is_last_analysis_current());
     }
 }

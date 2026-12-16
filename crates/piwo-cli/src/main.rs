@@ -49,8 +49,8 @@ enum Commands {
         #[arg(
             short,
             long,
-            default_value = "pass-through",
-            help = "Nazwa metody ścieniania (np. pass-through)"
+            default_value = "guo-hall",
+            help = "Nazwa metody ścieniania (guo-hall lub pass-through)"
         )]
         thinning: String,
 
