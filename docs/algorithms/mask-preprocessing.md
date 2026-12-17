@@ -161,6 +161,25 @@ cieńsze niż okno.
 
 ---
 
+## Przykłady w edytorze
+
+Menu **Przykłady Preprocessing** (oraz ekran startowy) otwiera gotowe mapy. W panelu bocznym sekcja
+**Preprocessing maski** włącza filtr, wybiera jego rodzaj i promień. Panel po prawej pokazuje porównanie
+przed i po, a nakładka na siatce zaznacza komórki usunięte (czerwony krzyżyk) i dodane (zielone pole).
+Wynik analizy liczony z innymi ustawieniami **Preprocessing** jest oznaczany jako nieaktualny.
+
+Scenariusze mają testy w `crates/piwo-app/tests/preprocessing_examples.rs` (maska terenu, ścienianie
+Guo–Hall):
+
+| Przykład | Bez filtra | Z filtrem | Wniosek |
+|---|---|---|---|
+| Zaszumiona ściana | 5 punktów `Isolated`, pętla wokół dziury z 2 punktami `Bifurcation`, 2 `Endpoint` | mediana `r = 1`: tylko 2 `Endpoint` na osi ściany | mediana usuwa fałszywe **Feature Point** |
+| Zaszumiona ściana | jak wyżej | otwarcie `r = 1`: ściana rozpada się na 2 części | otwarcie niszczy ścianę z dziurą; tu lepsza jest mediana albo `closing` → `opening` |
+| Cienkie połączenie | jeden szkielet łączący obie ściany | otwarcie lub mediana `r = 1`: 2 osobne szkielety | utrata połączenia między ścianami |
+| Wąskie przejście | 2 osobne szkielety, 4 `Endpoint` | domknięcie `r = 1`: 1 szkielet, 2 `Endpoint` | przejście szerokości 1 komórki znika |
+
+---
+
 ## Znane ograniczenia
 
 1. Każdy filtr usuwa lub dokleja struktury węższe niż okno, niezależnie od tego, czy to szum, czy celowo
