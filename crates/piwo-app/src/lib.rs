@@ -37,8 +37,8 @@ pub use piwo_domain::{
     TerrainElement,
 };
 pub use preprocessing::{
-    compare_ascii_mask_preprocessing, compare_file_mask_preprocessing, compare_mask_preprocessing,
-    describe_mask_filter, describe_preprocessing, format_preprocessing_comparison_text,
-    mask_filter_kind_label, parse_mask_filter,
+    PreprocessingExample, compare_ascii_mask_preprocessing, compare_file_mask_preprocessing,
+    compare_mask_preprocessing, describe_mask_filter, describe_preprocessing,
+    format_preprocessing_comparison_text, mask_filter_kind_label, parse_mask_filter,
 };
 pub use session::EditorSession;

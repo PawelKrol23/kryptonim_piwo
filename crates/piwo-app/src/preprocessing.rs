@@ -12,6 +12,78 @@ use piwo_io::read_ascii_mask_file;
 
 use crate::error::AppError;
 
+/// Demonstration terrain for comparing `Preprocessing` results in the editor (`PIWO05`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum PreprocessingExample {
+    /// Thick wall with isolated noise cells, a pinhole and a one-cell spur.
+    NoisyWall,
+    /// Two thick walls joined by a bridge one cell wide.
+    ThinConnection,
+    /// Two thick walls separated by a free-space passage one cell wide.
+    NarrowPassage,
+}
+
+impl PreprocessingExample {
+    /// All examples in a fixed order.
+    pub const ALL: [Self; 3] = [Self::NoisyWall, Self::ThinConnection, Self::NarrowPassage];
+
+    /// Polish name used as the `LevelMap` name and in the GUI.
+    #[must_use]
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::NoisyWall => "Przykład: zaszumiona ściana",
+            Self::ThinConnection => "Przykład: cienkie połączenie",
+            Self::NarrowPassage => "Przykład: wąskie przejście",
+        }
+    }
+
+    /// Terrain layout as ASCII (`#` = terrain, `.` = empty cell).
+    #[must_use]
+    pub const fn terrain_ascii(self) -> &'static str {
+        match self {
+            Self::NoisyWall => {
+                "
+                ....................
+                .#..............#...
+                ....................
+                ..##############....
+                ..##############..#.
+                ..#####.########....
+                ..##############....
+                ..##############....
+                ...........#........
+                ....#...............
+                .................#..
+                ....................
+                "
+            }
+            Self::ThinConnection => {
+                "
+                ....................
+                .######......######.
+                .######......######.
+                .######......######.
+                .##################.
+                .######......######.
+                .######......######.
+                .######......######.
+                ....................
+                "
+            }
+            Self::NarrowPassage => {
+                "
+                ...................
+                .########.########.
+                .########.########.
+                .########.########.
+                .########.########.
+                ...................
+                "
+            }
+        }
+    }
+}
+
 /// Parses a filter specification `kind[:radius]`, e.g. `median`, `opening:2`.
 ///
 /// The radius defaults to `MIN_FILTER_RADIUS` when omitted.
