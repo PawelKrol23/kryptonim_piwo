@@ -1,4 +1,5 @@
-//! Headless analysis execution and `LevelMap` terrain/free-space analysis (`PIWO06`, `PIWO21`).
+//! Headless analysis execution and `LevelMap` terrain/free-space analysis
+//! (`PIWO05`, `PIWO06`, `PIWO21`).
 
 use std::collections::BTreeSet;
 use std::fmt::Write as _;
@@ -7,13 +8,15 @@ use std::sync::atomic::AtomicBool;
 
 use piwo_analysis::{
     AnalysisPipeline, AnalysisResult, BinaryMask, CrossingNumberClassifier, FeaturePointCategory,
-    GuoHallThinning, MaskPolarity, NoOpPreprocessor, PassThroughThinning, mask_from_ascii,
+    GuoHallThinning, MaskFilter, MaskFilterPreprocessor, MaskPolarity, PassThroughThinning,
+    mask_from_ascii,
 };
 use piwo_domain::{LayerId, LevelMap, Selection};
 use piwo_io::{read_ascii_mask_file, serialize_analysis_result_json};
 
 use crate::error::AppError;
 use crate::mask_conversion::{MaskConversionSource, convert_level_map_to_mask};
+use crate::preprocessing::describe_preprocessing;
 
 /// Built-in selectable `ThinningMethod` identifiers for headless and editor runs.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -44,6 +47,8 @@ pub struct HeadlessAnalysisOptions {
     pub polarity: MaskPolarity,
     pub thinning: BuiltinThinning,
     pub include_path_points: bool,
+    /// `Preprocessing` steps applied before `Thinning`; empty disables filtering (`PIWO05`).
+    pub preprocessing: Vec<MaskFilter>,
 }
 
 impl Default for HeadlessAnalysisOptions {
@@ -54,6 +59,7 @@ impl Default for HeadlessAnalysisOptions {
             polarity: MaskPolarity::Terrain,
             thinning: BuiltinThinning::GuoHall,
             include_path_points: false,
+            preprocessing: Vec::new(),
         }
     }
 }
@@ -77,7 +83,7 @@ pub fn run_headless_mask_analysis(
     options: &HeadlessAnalysisOptions,
     cancel: &AtomicBool,
 ) -> Result<AnalysisResult, AppError> {
-    let preprocessor = NoOpPreprocessor;
+    let preprocessor = MaskFilterPreprocessor::new(options.preprocessing.clone());
     let classifier =
         CrossingNumberClassifier::with_include_path_points(options.include_path_points);
 
@@ -109,12 +115,14 @@ pub fn run_headless_mask_analysis(
     }
 }
 
-/// Converts a `LevelMap` snapshot into a `BinaryMask` according to `source` and executes
-/// thinning and `CrossingNumber` classification (`PIWO02` / `PIWO06` shared engine).
+/// Converts a `LevelMap` snapshot into a `BinaryMask` according to `source`, applies
+/// `preprocessing` steps and executes thinning and `CrossingNumber` classification
+/// (`PIWO02` / `PIWO06` shared engine).
 pub fn analyze_level_map(
     map: &LevelMap,
     source: &MaskConversionSource,
     thinning: BuiltinThinning,
+    preprocessing: &[MaskFilter],
     cancel: &AtomicBool,
 ) -> Result<AnalysisResult, AppError> {
     let mask = convert_level_map_to_mask(map, source)?;
@@ -124,6 +132,7 @@ pub fn analyze_level_map(
         polarity: source.polarity,
         thinning,
         include_path_points: false,
+        preprocessing: preprocessing.to_vec(),
     };
     run_headless_mask_analysis(&mask, &options, cancel)
 }
@@ -141,7 +150,7 @@ pub fn analyze_occupied_terrain(
         selected_layers,
         polarity: MaskPolarity::Terrain,
     };
-    analyze_level_map(map, &source, BuiltinThinning::GuoHall, cancel)
+    analyze_level_map(map, &source, BuiltinThinning::GuoHall, &[], cancel)
 }
 
 /// Parses an ASCII `#`/`.` mask string and runs headless analysis without creating a window.
@@ -199,6 +208,11 @@ pub fn format_analysis_result_text(result: &AnalysisResult) -> String {
         result.settings.preprocessing_method,
         result.settings.thinning_method,
         result.settings.classifier_method
+    );
+    let _ = writeln!(
+        out,
+        "Preprocessing: {}",
+        describe_preprocessing(&result.settings.preprocessing_steps)
     );
     let _ = writeln!(out, "Piksele szkieletu: {}", result.skeleton.pixel_count());
     let _ = writeln!(

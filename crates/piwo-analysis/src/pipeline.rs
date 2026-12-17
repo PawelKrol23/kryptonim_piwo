@@ -8,12 +8,20 @@ use crate::descriptor::Descriptor;
 use crate::error::AnalysisError;
 use crate::feature_point::{FeaturePoint, FeaturePointCategory, inspect_skeleton_point};
 use crate::mask::{BinaryMask, BoundaryConvention, CoordinateTransform, MaskPolarity};
+use crate::mask_preprocessing::MaskFilter;
 use crate::skeleton::Skeleton;
 
 /// Explicit contract for preparing or filtering a `BinaryMask` prior to `Thinning` (`PIWO05`, `PIWO21`).
 pub trait MaskPreprocessor: Send + Sync {
     /// Stable identifier recorded in `AnalysisSettings`.
     fn name(&self) -> &'static str;
+
+    /// Ordered `MaskFilter` steps with their parameters, recorded in `AnalysisSettings`.
+    ///
+    /// Empty for preprocessors that are not built from `MaskFilter` steps.
+    fn steps(&self) -> Vec<MaskFilter> {
+        Vec::new()
+    }
 
     /// Transforms an input `BinaryMask`, checking `cancel` periodically.
     fn preprocess(
@@ -161,6 +169,9 @@ pub struct AnalysisSettings {
     pub polarity: MaskPolarity,
     pub boundary: BoundaryConvention,
     pub preprocessing_method: String,
+    /// `Preprocessing` steps applied before `Thinning`, in order (`PIWO05`); empty when disabled.
+    #[serde(default)]
+    pub preprocessing_steps: Vec<MaskFilter>,
     pub thinning_method: String,
     pub classifier_method: String,
 }
@@ -223,6 +234,7 @@ impl<'a> AnalysisPipeline<'a> {
             polarity,
             boundary: BoundaryConvention::ZeroPadding,
             preprocessing_method: self.preprocessor.name().to_owned(),
+            preprocessing_steps: self.preprocessor.steps(),
             thinning_method: self.thinning.name().to_owned(),
             classifier_method: self.classifier.name().to_owned(),
         };
@@ -315,6 +327,54 @@ mod tests {
                 .iter()
                 .all(|fp| fp.category == FeaturePointCategory::Endpoint)
         );
+    }
+
+    #[test]
+    fn records_preprocessing_steps_and_thins_prepared_mask() {
+        use crate::mask_preprocessing::{MaskFilterKind, MaskFilterPreprocessor};
+
+        // A 1-cell spur on a 3-cell wall; opening removes it before thinning.
+        let mask = mask_from_ascii(
+            "
+            ..........
+            .#######..
+            .########.
+            .#######..
+            ..........
+            ",
+        )
+        .unwrap();
+        let opening = MaskFilter::new(MaskFilterKind::Opening, 1).unwrap();
+        let pre = MaskFilterPreprocessor::new(vec![opening]);
+        let thin = PassThroughThinning;
+        let classifier = CrossingNumberClassifier::new();
+
+        let res = AnalysisPipeline::new(&pre, &thin, &classifier)
+            .run(
+                "spur",
+                3,
+                MaskPolarity::Terrain,
+                &mask,
+                &AtomicBool::new(false),
+            )
+            .unwrap();
+        assert_eq!(res.settings.preprocessing_method, "mask-filters");
+        assert_eq!(res.settings.preprocessing_steps, vec![opening]);
+        assert_eq!(res.mask.foreground_count(), 21);
+        assert_eq!(res.mask.get(8, 2), Ok(0));
+
+        let disabled = AnalysisPipeline::new(&NoOpPreprocessor, &thin, &classifier)
+            .run(
+                "spur",
+                3,
+                MaskPolarity::Terrain,
+                &mask,
+                &AtomicBool::new(false),
+            )
+            .unwrap();
+        assert_eq!(disabled.settings.preprocessing_method, "none");
+        assert!(disabled.settings.preprocessing_steps.is_empty());
+        assert_eq!(disabled.mask, mask);
     }
 
     #[test]

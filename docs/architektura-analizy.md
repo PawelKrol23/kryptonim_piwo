@@ -39,7 +39,9 @@ W `piwo-analysis` zdefiniowano trzy traity stanowiące jawny kontrakt dla etapó
 1. **`MaskPreprocessor`** – przygotowanie lub filtracja `BinaryMask` przed ścienianiem (`PIWO05`):
    - `fn name(&self) -> &'static str`
    - `fn preprocess(&self, mask: &BinaryMask, cancel: &AtomicBool) -> Result<BinaryMask, AnalysisError>`
+   - `fn steps(&self) -> Vec<MaskFilter>` (domyślnie pusta lista): kroki z parametrami zapisywane w `AnalysisSettings::preprocessing_steps`
    - Implementacja bazowa: `NoOpPreprocessor` (`"none"`).
+   - Implementacja produkcyjna: `MaskFilterPreprocessor` (`"mask-filters"`, `docs/algorithms/mask-preprocessing.md`): lista filtrów mediana / otwarcie / domknięcie; pusta lista oznacza wyłączony **Preprocessing** (`"none"`).
 2. **`ThinningMethod`** – przekształcenie `BinaryMask` w `Skeleton` (`PIWO02`, `PIWO06`, `PIWO15`):
    - `fn name(&self) -> &'static str`
    - `fn thin(&self, mask: &BinaryMask, cancel: &AtomicBool) -> Result<Skeleton, AnalysisError>`

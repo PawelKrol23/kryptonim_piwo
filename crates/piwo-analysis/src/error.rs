@@ -34,6 +34,21 @@ pub enum AnalysisError {
     #[error("invalid ASCII binary mask: {0}")]
     InvalidAsciiMask(String),
 
+    /// `MaskFilter` radius lies outside the supported `min..=max` range.
+    #[error("mask filter radius must be in {min}..={max}, got {radius}")]
+    InvalidFilterRadius { radius: u32, min: u32, max: u32 },
+
+    /// Two masks compared cell by cell have different dimensions.
+    #[error(
+        "mask dimensions differ: {expected_width}x{expected_height} vs {actual_width}x{actual_height}"
+    )]
+    MaskDimensionMismatch {
+        expected_width: u32,
+        expected_height: u32,
+        actual_width: u32,
+        actual_height: u32,
+    },
+
     /// Long-running computation was interrupted via cancellation token (`AtomicBool`).
     #[error("analysis cancelled")]
     Cancelled,
