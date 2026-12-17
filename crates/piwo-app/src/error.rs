@@ -49,6 +49,18 @@ pub enum AppError {
     #[error("Nieznana metoda analizy: „{0}”.")]
     UnknownAnalysisMethod(String),
 
+    /// `Preprocessing` filter specification is not `kind[:radius]` with a known kind.
+    #[error(
+        "Nieprawidłowy filtr Preprocessing „{0}”. Użyj postaci rodzaj[:promień], np. median:1 (rodzaje: median, opening, closing)."
+    )]
+    InvalidMaskFilter(String),
+
+    /// `Preprocessing` filter radius lies outside the supported range.
+    #[error(
+        "Promień filtra Preprocessing musi mieścić się w zakresie {min}–{max}, podano {radius}."
+    )]
+    MaskFilterRadiusOutOfRange { radius: u32, min: u32, max: u32 },
+
     /// Underlying domain validation error.
     #[error("Błąd walidacji modelu: {0}")]
     Domain(DomainError),
@@ -100,7 +112,20 @@ impl PartialEq for AppError {
             (Self::DimensionsTooLarge { max: m1 }, Self::DimensionsTooLarge { max: m2 }) => {
                 m1 == m2
             }
-            (Self::UnknownAnalysisMethod(a), Self::UnknownAnalysisMethod(b)) => a == b,
+            (Self::UnknownAnalysisMethod(a), Self::UnknownAnalysisMethod(b))
+            | (Self::InvalidMaskFilter(a), Self::InvalidMaskFilter(b)) => a == b,
+            (
+                Self::MaskFilterRadiusOutOfRange {
+                    radius: r1,
+                    min: min1,
+                    max: max1,
+                },
+                Self::MaskFilterRadiusOutOfRange {
+                    radius: r2,
+                    min: min2,
+                    max: max2,
+                },
+            ) => r1 == r2 && min1 == min2 && max1 == max2,
             (Self::Domain(a), Self::Domain(b)) => a == b,
             (Self::Analysis(a), Self::Analysis(b)) => a == b,
             (Self::Io(a), Self::Io(b)) => a.to_string() == b.to_string(),

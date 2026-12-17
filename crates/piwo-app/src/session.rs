@@ -1,8 +1,11 @@
-//! Editor session state, `LevelMap` lifecycle (`PIWO12`), and mask source control (`PIWO17`).
+//! Editor session state, `LevelMap` lifecycle (`PIWO12`), mask source control (`PIWO17`),
+//! and mask `Preprocessing` settings (`PIWO05`).
 
 use std::sync::atomic::AtomicBool;
 
-use piwo_analysis::{AnalysisResult, BinaryMask, MaskPolarity};
+use piwo_analysis::{
+    AnalysisResult, BinaryMask, MaskFilter, MaskPolarity, PreprocessingComparison,
+};
 use piwo_domain::{
     DEFAULT_MAP_NAME, Dimensions, DomainError, LayerId, LayerKind, LevelMap, MAX_DIMENSION,
     MapChanged, PlacedElement, Selection,
@@ -11,13 +14,15 @@ use piwo_domain::{
 use crate::analysis::{BuiltinThinning, analyze_level_map};
 use crate::error::AppError;
 use crate::mask_conversion::{MaskConversionSource, convert_level_map_to_mask};
+use crate::preprocessing::compare_mask_preprocessing;
 
 /// Stateful application facade managing the currently open `LevelMap` document,
-/// `BinaryMask` conversion settings, and latest `AnalysisResult`.
+/// `BinaryMask` conversion and `Preprocessing` settings, and latest `AnalysisResult`.
 #[derive(Debug, Default)]
 pub struct EditorSession {
     current_map: Option<LevelMap>,
     mask_source: MaskConversionSource,
+    preprocessing: Vec<MaskFilter>,
     last_analysis: Option<AnalysisResult>,
 }
 
@@ -38,6 +43,20 @@ impl EditorSession {
     #[must_use]
     pub const fn mask_source(&self) -> &MaskConversionSource {
         &self.mask_source
+    }
+
+    /// Ordered mask `Preprocessing` steps applied before `Thinning`; empty when disabled.
+    #[must_use]
+    pub fn preprocessing(&self) -> &[MaskFilter] {
+        &self.preprocessing
+    }
+
+    /// Replaces the mask `Preprocessing` steps; an empty list disables filtering (`PIWO05`).
+    ///
+    /// The open `LevelMap` is not modified. A previous `AnalysisResult` computed with other
+    /// steps stops being current.
+    pub fn set_preprocessing(&mut self, steps: Vec<MaskFilter>) {
+        self.preprocessing = steps;
     }
 
     /// Creates a new empty `LevelMap` with the default name and positive signed dimensions.
@@ -196,7 +215,7 @@ impl EditorSession {
     }
 
     /// Returns `true` if `last_analysis` exists and matches the open map's ID, version,
-    /// and current `MaskPolarity`.
+    /// current `MaskPolarity`, and current `Preprocessing` steps.
     #[must_use]
     pub fn is_last_analysis_current(&self) -> bool {
         let (Some(map), Some(res)) = (&self.current_map, &self.last_analysis) else {
@@ -205,14 +224,29 @@ impl EditorSession {
         res.source_id == map.id().to_string()
             && res.source_version == map.version()
             && res.settings.polarity == self.mask_source.polarity
+            && res.settings.preprocessing_steps == self.preprocessing
     }
 
-    /// Runs `GuoHallThinning` and `CrossingNumber` classification on the current `mask_source`
-    /// (`PIWO06` when `MaskPolarity::Terrain`, `PIWO02` when `MaskPolarity::FreeSpace`).
+    /// Converts the open `LevelMap` into a `BinaryMask` and compares it before and after
+    /// the current `Preprocessing` steps (`PIWO05`).
+    pub fn compare_current_preprocessing(&self) -> Result<PreprocessingComparison, AppError> {
+        let mask = self.current_binary_mask()?;
+        compare_mask_preprocessing(&mask, &self.preprocessing, &AtomicBool::new(false))
+    }
+
+    /// Runs `Preprocessing`, `GuoHallThinning` and `CrossingNumber` classification on the
+    /// current `mask_source` (`PIWO06` when `MaskPolarity::Terrain`, `PIWO02` when
+    /// `MaskPolarity::FreeSpace`).
     pub fn run_current_analysis(&mut self) -> Result<&AnalysisResult, AppError> {
         let map = self.current_map.as_ref().ok_or(AppError::NoOpenDocument)?;
         let cancel = AtomicBool::new(false);
-        let result = analyze_level_map(map, &self.mask_source, BuiltinThinning::GuoHall, &cancel)?;
+        let result = analyze_level_map(
+            map,
+            &self.mask_source,
+            BuiltinThinning::GuoHall,
+            &self.preprocessing,
+            &cancel,
+        )?;
         self.last_analysis = Some(result);
         Ok(self
             .last_analysis
@@ -294,6 +328,66 @@ mod tests {
                 .selected_layers
                 .contains(&map.layers()[0].id())
         );
+    }
+
+    #[test]
+    fn preprocessing_settings_apply_to_analysis_and_comparison() {
+        use piwo_analysis::{MaskFilter, MaskFilterKind};
+
+        let mut session = EditorSession::new();
+        session.create_new_map(11, 5).unwrap();
+        // 7x3 wall with one isolated noise cell at (10, 0)
+        for x in 1..=7 {
+            for y in 1..=3 {
+                session
+                    .set_cell_on_active_layer(
+                        x,
+                        y,
+                        Some(PlacedElement::Terrain(TerrainElement::new("wall"))),
+                    )
+                    .unwrap();
+            }
+        }
+        session
+            .set_cell_on_active_layer(
+                10,
+                0,
+                Some(PlacedElement::Terrain(TerrainElement::new("wall"))),
+            )
+            .unwrap();
+        let version = session.current_map().unwrap().version();
+
+        let unfiltered = session.run_current_analysis().unwrap();
+        assert_eq!(unfiltered.settings.preprocessing_method, "none");
+        assert!(
+            unfiltered
+                .feature_points
+                .iter()
+                .any(|fp| fp.category == piwo_analysis::FeaturePointCategory::Isolated)
+        );
+
+        let opening = MaskFilter::new(MaskFilterKind::Opening, 1).unwrap();
+        session.set_preprocessing(vec![opening]);
+        assert_eq!(session.preprocessing(), &[opening]);
+        assert!(!session.is_last_analysis_current());
+        assert_eq!(session.current_map().unwrap().version(), version);
+
+        let comparison = session.compare_current_preprocessing().unwrap();
+        assert_eq!(comparison.removed_cells, 1);
+        assert_eq!(comparison.added_cells, 0);
+        assert_eq!(
+            (comparison.components_before, comparison.components_after),
+            (2, 1)
+        );
+
+        let filtered = session.run_current_analysis().unwrap();
+        assert_eq!(filtered.settings.preprocessing_method, "mask-filters");
+        assert_eq!(filtered.settings.preprocessing_steps, vec![opening]);
+        assert_eq!(filtered.feature_points.len(), 2);
+        assert!(session.is_last_analysis_current());
+
+        session.set_preprocessing(Vec::new());
+        assert!(!session.is_last_analysis_current());
     }
 
     #[test]

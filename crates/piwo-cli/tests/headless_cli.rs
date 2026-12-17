@@ -1,4 +1,4 @@
-//! Process-level headless CLI integration tests (`PIWO21`).
+//! Process-level headless CLI integration tests (`PIWO05`, `PIWO21`).
 
 use std::io::Write as _;
 use std::process::{Command, Stdio};
@@ -122,4 +122,85 @@ fn reports_clean_error_for_unknown_thinning_method() {
 
     let stderr = String::from_utf8(output.stderr).unwrap();
     assert!(stderr.contains("Nieznana metoda analizy"));
+}
+
+fn run_with_stdin(args: &[&str], stdin: &[u8]) -> std::process::Output {
+    let mut child = headless_command()
+        .args(args)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    child.stdin.take().unwrap().write_all(stdin).unwrap();
+    child.wait_with_output().unwrap()
+}
+
+const THIN_CONNECTION: &[u8] = b"...........\n\
+    .###...###.\n\
+    .#########.\n\
+    .###...###.\n\
+    ...........\n";
+
+#[test]
+fn applies_preprocessing_filter_before_thinning() {
+    let output = run_with_stdin(
+        &[
+            "analyze",
+            "--input",
+            "-",
+            "--filter",
+            "opening:1",
+            "--format",
+            "json",
+        ],
+        THIN_CONNECTION,
+    );
+    assert!(
+        output.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+
+    let stdout = String::from_utf8(output.stdout).unwrap();
+    assert!(stdout.contains("\"preprocessing_method\": \"mask-filters\""));
+    assert!(stdout.contains("\"kind\": \"opening\""));
+    assert!(stdout.contains("\"radius\": 1"));
+}
+
+#[test]
+fn reports_disabled_preprocessing_in_text_output() {
+    let output = run_with_stdin(&["analyze", "--input", "-"], THIN_CONNECTION);
+    assert!(output.status.success());
+    let stdout = String::from_utf8(output.stdout).unwrap();
+    assert!(stdout.contains("Preprocessing: wyłączony"));
+}
+
+#[test]
+fn compares_mask_before_and_after_preprocessing() {
+    let output = run_with_stdin(
+        &["preprocess", "--input", "-", "--filter", "opening"],
+        THIN_CONNECTION,
+    );
+    assert!(
+        output.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+
+    let stdout = String::from_utf8(output.stdout).unwrap();
+    assert!(stdout.contains("Preprocessing: otwarcie r=1 (okno 3×3)"));
+    assert!(stdout.contains("Składowe 8-spójne przed / po: 1 / 2"));
+    assert!(stdout.contains(".###---###."));
+}
+
+#[test]
+fn reports_clean_error_for_invalid_filter() {
+    let output = run_with_stdin(
+        &["preprocess", "--input", "-", "--filter", "median:9"],
+        THIN_CONNECTION,
+    );
+    assert!(!output.status.success());
+    let stderr = String::from_utf8(output.stderr).unwrap();
+    assert!(stderr.contains("Promień filtra Preprocessing musi mieścić się w zakresie 1–3"));
 }

@@ -89,6 +89,24 @@ strukturę. Diff ASCII używa znaków: `#` komórka `1` bez zmian, `.` komórka 
 
 ---
 
+## Uruchamianie bez okna
+
+Porównanie maski przed i po filtracji (liczniki, składowe, dziury i diff ASCII):
+
+```bash
+printf ".###...###.\n.#########.\n.###...###.\n" | cargo run -p piwo-cli -- preprocess --input - --filter opening:1
+```
+
+Analiza z filtrem przed **Thinning**; kroki wykonują się w kolejności flag:
+
+```bash
+cargo run -p piwo-cli -- analyze --input maska.txt --filter closing:1 --filter opening:1 --format json
+```
+
+Bez flagi `--filter` **Preprocessing** jest wyłączony.
+
+---
+
 ## Przykłady
 
 Wszystkie przykłady mają testy w `crates/piwo-analysis/src/mask_preprocessing.rs`.

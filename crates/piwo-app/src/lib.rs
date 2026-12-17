@@ -8,6 +8,7 @@
 mod analysis;
 mod error;
 mod mask_conversion;
+mod preprocessing;
 mod session;
 
 pub use analysis::{
@@ -22,16 +23,22 @@ pub use mask_conversion::{
 };
 pub use piwo_analysis::{
     AnalysisError, AnalysisPipeline, AnalysisResult, AnalysisSettings, BinaryMask,
-    BoundaryConvention, CLOCKWISE_NEIGHBOR_OFFSETS, CoordinateTransform, CrossingNumber,
-    CrossingNumberClassifier, Descriptor, FeaturePoint, FeaturePointCategory,
-    FeaturePointClassifier, GuoHallThinning, LocalClassification, MaskPolarity, MaskPreprocessor,
-    NoOpPreprocessor, PassThroughThinning, Skeleton, ThinningMethod, check_cancelled,
-    clockwise_neighbors, compute_crossing_number, count_connected_components_8,
-    count_enclosed_holes_4, inspect_skeleton_point, mask_from_ascii,
+    BoundaryConvention, CLOCKWISE_NEIGHBOR_OFFSETS, CellChange, CoordinateTransform,
+    CrossingNumber, CrossingNumberClassifier, Descriptor, FeaturePoint, FeaturePointCategory,
+    FeaturePointClassifier, GuoHallThinning, LocalClassification, MAX_FILTER_RADIUS,
+    MIN_FILTER_RADIUS, MaskFilter, MaskFilterKind, MaskFilterPreprocessor, MaskPolarity,
+    MaskPreprocessor, NoOpPreprocessor, PassThroughThinning, PreprocessingComparison, Skeleton,
+    ThinningMethod, check_cancelled, clockwise_neighbors, compute_crossing_number,
+    count_connected_components_8, count_enclosed_holes_4, inspect_skeleton_point, mask_from_ascii,
 };
 pub use piwo_domain::{
     Cell, DEFAULT_MAP_NAME, DEFAULT_TERRAIN_LAYER_NAME, Dimensions, GameplayObject, Grid, Layer,
     LayerId, LayerKind, LevelMap, MAX_DIMENSION, MapChanged, ObjectType, PlacedElement, Selection,
     TerrainElement,
+};
+pub use preprocessing::{
+    compare_ascii_mask_preprocessing, compare_file_mask_preprocessing, compare_mask_preprocessing,
+    describe_mask_filter, describe_preprocessing, format_preprocessing_comparison_text,
+    mask_filter_kind_label, parse_mask_filter,
 };
 pub use session::EditorSession;
