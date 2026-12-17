@@ -10,6 +10,7 @@ mod descriptor;
 mod error;
 mod feature_point;
 mod mask;
+mod mask_preprocessing;
 mod pipeline;
 mod skeleton;
 mod thinning;
@@ -22,6 +23,10 @@ pub use feature_point::{
 };
 pub use mask::{
     BinaryMask, BoundaryConvention, CoordinateTransform, MaskPolarity, mask_from_ascii,
+};
+pub use mask_preprocessing::{
+    CellChange, MAX_FILTER_RADIUS, MIN_FILTER_RADIUS, MaskFilter, MaskFilterKind,
+    MaskFilterPreprocessor, PreprocessingComparison,
 };
 pub use pipeline::{
     AnalysisPipeline, AnalysisResult, AnalysisSettings, CrossingNumberClassifier,
