@@ -19,6 +19,8 @@ Crossing Number klasyfikuje punkt szkieletu według ośmiu sąsiadów. Orientacj
 
 ## Pokaz
 
+W sekcji „Edycja” zaznacz „Pokaż połączenia terenu”. Domyślnie linie i punkty są ukryte. Przełącznik zmienia tylko widok, a warianty są aktualizowane przy każdej edycji.
+
 Na mapie 8 × 8 narysuj trzy pola w poziomie. Dodaj pole nad środkiem, potem pod środkiem. Obserwuj zmianę prostej w rozgałęzienie i skrzyżowanie. Wymaż środek, aby uzyskać cztery izolowane punkty.
 
 Testy uruchamia polecenie `cargo test -p piwo-domain terrain_variants`.

@@ -132,6 +132,7 @@ impl PreprocessingForm {
 
 #[derive(Debug, Clone, Copy)]
 struct OverlayVisibility {
+    show_terrain_connections: bool,
     show_skeleton: bool,
     show_feature_points: bool,
     show_preprocessing_changes: bool,
@@ -140,6 +141,7 @@ struct OverlayVisibility {
 impl Default for OverlayVisibility {
     fn default() -> Self {
         Self {
+            show_terrain_connections: false,
             show_skeleton: true,
             show_feature_points: true,
             show_preprocessing_changes: true,
@@ -580,6 +582,10 @@ impl PiwoApp {
                             ui.heading("Edycja");
                             let active_tool = self.session.active_tool();
                             requested_tool = render_tool_palette(ui, active_tool);
+                            ui.checkbox(
+                                &mut self.overlays.show_terrain_connections,
+                                "Pokaż połączenia terenu",
+                            ).on_hover_text("Pokazuje linie i punkty na polach terenu bez zmiany mapy.");
                             ui.add_space(4.0);
                             ui.label("Aktywna warstwa:");
                             for layer in map.layers() {
@@ -1561,7 +1567,9 @@ fn render_level_map_grid(
                                     0.0,
                                     terrain_color(terrain.terrain_type()),
                                 );
-                                terrain_variants::draw(&painter, cell_rect, layer, x, y);
+                                if overlays.show_terrain_connections {
+                                    terrain_variants::draw(&painter, cell_rect, layer, x, y);
+                                }
                             }
                             PlacedElement::GameplayObject(object) => {
                                 painter.circle_filled(
