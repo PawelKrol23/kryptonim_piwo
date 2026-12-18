@@ -2,6 +2,7 @@
 
 use thiserror::Error;
 
+use crate::catalog::ObjectType;
 use crate::layer::{LayerId, LayerKind};
 
 /// Errors returned when validating or mutating domain aggregates.
@@ -35,6 +36,34 @@ pub enum DomainError {
     /// Attempted to place an element incompatible with the target `LayerKind`.
     #[error("element category is incompatible with layer kind {expected:?}")]
     IncompatibleLayerKind { expected: LayerKind },
+
+    /// Target cell of a marker holds terrain on at least one terrain `Layer` (contract 10).
+    #[error("cell ({x}, {y}) is occupied by terrain")]
+    OccupiedByTerrain { x: u32, y: u32 },
+
+    /// Target cell already holds another `GameplayObject`.
+    #[error("cell ({x}, {y}) is occupied by another gameplay object")]
+    CellOccupied { x: u32, y: u32 },
+
+    /// A second `Start`, `Exit` or `Key` would be placed (contract 10).
+    #[error("{0:?} is already placed in the level map")]
+    DuplicateMarker(ObjectType),
+
+    /// Marker operation requested for an `ObjectType` other than `Start`, `Exit` or `Key`.
+    #[error("{0:?} is not a marker (Start, Exit, Key)")]
+    NotAMarker(ObjectType),
+
+    /// Marker to move is not placed in the level map.
+    #[error("{0:?} is not placed in the level map")]
+    MarkerNotPlaced(ObjectType),
+
+    /// `Structure` would contain no elements.
+    #[error("structure contains no elements")]
+    EmptyStructure,
+
+    /// Two `Structure` elements share a local position and `LayerKind`.
+    #[error("structure has two elements for the same layer kind at local position ({x}, {y})")]
+    DuplicateStructureCell { x: i32, y: i32 },
 
     /// Rectangular `Selection` extends outside `LevelMap` `Dimensions`.
     #[error(

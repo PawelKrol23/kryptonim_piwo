@@ -1,5 +1,6 @@
-//! Editor session state, `LevelMap` lifecycle (`PIWO12`), mask source control (`PIWO17`),
-//! and mask `Preprocessing` settings (`PIWO05`).
+//! Editor session state, `LevelMap` lifecycle (`PIWO12`), editing with the Active Tool
+//! (`PIWO23`, `PIWO24`, `PIWO28`), mask source control (`PIWO17`), and mask `Preprocessing`
+//! settings (`PIWO05`).
 
 use std::sync::atomic::AtomicBool;
 
@@ -8,7 +9,7 @@ use piwo_analysis::{
 };
 use piwo_domain::{
     DEFAULT_MAP_NAME, Dimensions, DomainError, LayerId, LayerKind, LevelMap, MAX_DIMENSION,
-    MapChanged, PlacedElement, Selection, TerrainElement,
+    MapChanged, PlacedElement, Selection, TerrainElement, Tool,
 };
 
 use crate::analysis::{BuiltinThinning, analyze_level_map};
@@ -19,11 +20,12 @@ use crate::preprocessing::{PreprocessingExample, compare_mask_preprocessing};
 /// `TerrainType` identifier used for cells of `PreprocessingExample` maps.
 const EXAMPLE_TERRAIN_TYPE: &str = "rock";
 
-/// Stateful application facade managing the currently open `LevelMap` document,
-/// `BinaryMask` conversion and `Preprocessing` settings, and latest `AnalysisResult`.
+/// Stateful application facade managing the currently open `LevelMap` document, the Active
+/// Tool, `BinaryMask` conversion and `Preprocessing` settings, and latest `AnalysisResult`.
 #[derive(Debug, Default)]
 pub struct EditorSession {
     current_map: Option<LevelMap>,
+    active_tool: Tool,
     mask_source: MaskConversionSource,
     preprocessing: Vec<MaskFilter>,
     preprocessing_comparison: Option<(Vec<MaskFilter>, PreprocessingComparison)>,
@@ -192,6 +194,44 @@ impl EditorSession {
         let map = self.current_map.as_mut().ok_or(AppError::NoOpenDocument)?;
         let event = map.set_cell_on_active_layer(x, y, element)?;
         Ok(event)
+    }
+
+    /// Currently selected `Tool` (Active Tool), applied to the active `Layer`.
+    #[must_use]
+    pub const fn active_tool(&self) -> Tool {
+        self.active_tool
+    }
+
+    /// Selects the Active Tool. Only later edits use it; existing elements stay unchanged.
+    pub fn set_active_tool(&mut self, tool: Tool) {
+        self.active_tool = tool;
+    }
+
+    /// Switches the active `Layer` of the open document without changing its `version`.
+    pub fn set_active_layer(&mut self, layer_id: LayerId) -> Result<(), AppError> {
+        let map = self.current_map.as_mut().ok_or(AppError::NoOpenDocument)?;
+        Ok(map.set_active_layer(layer_id)?)
+    }
+
+    /// Applies the Active Tool to cell `(x, y)` of the active `Layer` (`PIWO23`, `PIWO24`,
+    /// `PIWO28`).
+    ///
+    /// Coordinates are signed so that a click outside the document is rejected with
+    /// `AppError::CellOutOfBounds` and changes nothing. `Ok(None)` means the edit had no effect
+    /// and `version` stays the same.
+    pub fn apply_active_tool(&mut self, x: i64, y: i64) -> Result<Option<MapChanged>, AppError> {
+        let map = self.current_map.as_mut().ok_or(AppError::NoOpenDocument)?;
+        let dims = map.dimensions();
+        let (Ok(cell_x), Ok(cell_y)) = (u32::try_from(x), u32::try_from(y)) else {
+            return Err(AppError::CellOutOfBounds {
+                x,
+                y,
+                width: dims.width(),
+                height: dims.height(),
+            });
+        };
+        let layer_id = map.active_layer_id();
+        Ok(self.active_tool.apply(map, layer_id, cell_x, cell_y)?)
     }
 
     /// Changes `MaskPolarity` (`Terrain` vs `FreeSpace`) for `BinaryMask` conversion.
@@ -380,7 +420,7 @@ fn parse_selection_int(raw: &str) -> Result<i64, AppError> {
 
 #[cfg(test)]
 mod tests {
-    use piwo_domain::{LayerKind, PlacedElement, TerrainElement};
+    use piwo_domain::{LayerKind, ObjectType, PlacedElement, TerrainElement, TerrainType};
 
     use super::*;
 
@@ -400,13 +440,130 @@ mod tests {
         assert_eq!(map.dimensions().width(), 32);
         assert_eq!(map.dimensions().height(), 20);
         assert!(map.is_empty());
-        assert_eq!(map.layers().len(), 1);
+        assert_eq!(map.layers().len(), 2);
         assert_eq!(map.layers()[0].kind(), LayerKind::Terrain);
-        assert!(
-            session
-                .mask_source()
-                .selected_layers
-                .contains(&map.layers()[0].id())
+        assert_eq!(map.layers()[1].kind(), LayerKind::GameplayObject);
+        assert_eq!(
+            session.mask_source().selected_layers,
+            std::collections::BTreeSet::from([map.layers()[0].id()])
+        );
+    }
+
+    #[test]
+    fn terrain_brush_changes_only_new_elements() {
+        let mut session = EditorSession::new();
+        session.create_new_map(4, 4).unwrap();
+        session.set_active_tool(Tool::TerrainBrush(TerrainType::Rock));
+        session.apply_active_tool(0, 0).unwrap();
+        session.set_active_tool(Tool::TerrainBrush(TerrainType::Soil));
+        session.apply_active_tool(1, 0).unwrap();
+
+        let map = session.current_map().unwrap();
+        let kinds: Vec<_> = map
+            .active_layer()
+            .elements()
+            .map(|(x, y, element)| match element {
+                PlacedElement::Terrain(terrain) => (x, y, terrain.terrain_type()),
+                PlacedElement::GameplayObject(_) => unreachable!("terrain layer"),
+            })
+            .collect();
+        assert_eq!(
+            kinds,
+            vec![
+                (0, 0, Some(TerrainType::Rock)),
+                (1, 0, Some(TerrainType::Soil))
+            ]
+        );
+        assert_eq!(map.version(), 2);
+    }
+
+    #[test]
+    fn click_outside_document_is_error_and_does_not_change_map() {
+        let mut session = EditorSession::new();
+        session.create_new_map(4, 4).unwrap();
+        let before = session.current_map().unwrap().clone();
+        for (x, y) in [(10, 1), (1, 4), (-1, 0), (0, -1), (i64::MAX, i64::MIN)] {
+            assert_eq!(
+                session.apply_active_tool(x, y),
+                Err(AppError::CellOutOfBounds {
+                    x,
+                    y,
+                    width: 4,
+                    height: 4
+                })
+            );
+        }
+        assert_eq!(session.current_map(), Some(&before));
+    }
+
+    #[test]
+    fn object_brush_needs_object_layer_and_eraser_removes_marker() {
+        let mut session = EditorSession::new();
+        session.create_new_map(4, 4).unwrap();
+        session.set_active_tool(Tool::ObjectBrush(ObjectType::Start));
+        let err = session.apply_active_tool(0, 0).unwrap_err();
+        assert_eq!(
+            err,
+            AppError::IncompatibleLayerKind {
+                layer_kind: LayerKind::Terrain
+            }
+        );
+        assert!(err.to_string().contains("terenu"));
+
+        let object_layer = session.current_map().unwrap().layers()[1].id();
+        session.set_active_layer(object_layer).unwrap();
+        assert!(session.apply_active_tool(0, 0).unwrap().is_some());
+        assert_eq!(
+            session.apply_active_tool(0, 0),
+            Ok(None),
+            "same object twice is a no-op"
+        );
+        session.set_active_tool(Tool::Eraser);
+        assert!(session.apply_active_tool(0, 0).unwrap().is_some());
+        assert_eq!(
+            session.current_map().unwrap().marker(ObjectType::Start),
+            None
+        );
+    }
+
+    #[test]
+    fn marker_rules_produce_polish_messages() {
+        let mut session = EditorSession::new();
+        session.create_new_map(4, 4).unwrap();
+        session.apply_active_tool(2, 2).unwrap();
+        let object_layer = session.current_map().unwrap().layers()[1].id();
+        session.set_active_layer(object_layer).unwrap();
+        session.set_active_tool(Tool::ObjectBrush(ObjectType::Exit));
+
+        let on_terrain = session.apply_active_tool(2, 2).unwrap_err();
+        assert_eq!(on_terrain, AppError::OccupiedByTerrain { x: 2, y: 2 });
+        assert_eq!(
+            on_terrain.to_string(),
+            "Komórka (2, 2) jest zajęta przez teren."
+        );
+
+        session.apply_active_tool(0, 0).unwrap();
+        let duplicate = session.apply_active_tool(1, 1).unwrap_err();
+        assert_eq!(duplicate, AppError::DuplicateMarker(ObjectType::Exit));
+        assert!(duplicate.to_string().contains("Wyjście"));
+
+        session.set_active_tool(Tool::ObjectBrush(ObjectType::Key));
+        assert_eq!(
+            session.apply_active_tool(0, 0),
+            Err(AppError::CellOccupied { x: 0, y: 0 })
+        );
+    }
+
+    #[test]
+    fn editing_without_document_is_reported() {
+        let mut session = EditorSession::new();
+        assert_eq!(
+            session.apply_active_tool(0, 0),
+            Err(AppError::NoOpenDocument)
+        );
+        assert_eq!(
+            session.set_active_layer(LayerId::new()),
+            Err(AppError::NoOpenDocument)
         );
     }
 

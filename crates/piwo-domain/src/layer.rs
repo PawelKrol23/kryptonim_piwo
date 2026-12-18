@@ -121,6 +121,17 @@ impl Layer {
         self.grid.cell(x, y)
     }
 
+    /// Element at `(x, y)`; `None` for an empty cell or a position outside `Dimensions`.
+    #[must_use]
+    pub fn element_at(&self, x: u32, y: u32) -> Option<&PlacedElement> {
+        self.grid.cell(x, y).ok().and_then(Cell::element)
+    }
+
+    /// Occupied cells as `(x, y, element)` in row-major order.
+    pub fn elements(&self) -> impl Iterator<Item = (u32, u32, &PlacedElement)> {
+        self.grid.elements()
+    }
+
     pub(crate) fn set_visible(&mut self, visible: bool) {
         self.visible = visible;
     }
