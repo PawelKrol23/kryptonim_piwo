@@ -10,7 +10,7 @@ use std::sync::atomic::AtomicBool;
 use piwo_analysis::{
     AnalysisError, AnalysisPipeline, BinaryMask, CoordinateTransform, CrossingNumberClassifier,
     FeaturePoint, FeaturePointCategory, FeaturePointClassifier, GuoHallThinning, MaskPolarity,
-    NoOpPreprocessor, Skeleton, ThinningMethod, count_connected_components_8,
+    NoOpPreprocessor, SequentialThinning, Skeleton, ThinningMethod, count_connected_components_8,
     count_enclosed_holes_4, mask_from_ascii,
 };
 use proptest::prelude::*;
@@ -19,10 +19,7 @@ use proptest::prelude::*;
 fn thinning_methods() -> Vec<Box<dyn ThinningMethod>> {
     vec![
         Box::new(GuoHallThinning::new()),
-        // TODO(PIWO15): add the second thinning method here (e.g. `Box::new(K3mThinning::new())`),
-        // so every test in this file checks it. A method that fails a test here does not meet
-        // the `Thinning` contract from AGENTS.md (8-connected skeleton, preserved connectivity,
-        // `thin(thin(x)) == thin(x)`).
+        Box::new(SequentialThinning::new()),
     ]
 }
 

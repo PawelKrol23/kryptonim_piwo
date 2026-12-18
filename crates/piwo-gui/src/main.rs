@@ -11,6 +11,7 @@ mod terrain_variants;
 use std::path::{Path, PathBuf};
 
 mod layer_panel;
+mod thinning_comparison_window;
 
 use eframe::egui;
 use piwo_app::{
@@ -300,6 +301,7 @@ struct PiwoApp {
     overlays: OverlayVisibility,
     import: ImportPanel,
     status_message: Option<String>,
+    thinning_comparison: thinning_comparison_window::ThinningComparisonWindow,
 }
 
 impl Default for PiwoApp {
@@ -315,6 +317,7 @@ impl Default for PiwoApp {
             overlays: OverlayVisibility::default(),
             import: ImportPanel::default(),
             status_message: None,
+            thinning_comparison: thinning_comparison_window::ThinningComparisonWindow::default(),
         }
     }
 }
@@ -563,6 +566,7 @@ impl PiwoApp {
         let mut run_terrain = false;
         let mut run_current = false;
         let mut run_free = false;
+        let mut compare_thinning = false;
 
         egui::Panel::left("document_sidebar")
             .resizable(true)
@@ -725,6 +729,13 @@ impl PiwoApp {
                         if ui.button("Analizuj bieżącą maskę").clicked() {
                             run_current = true;
                         }
+                        if ui
+                            .button("Porównaj metody Thinning…")
+                            .on_hover_text("Uruchamia Guo–Hall i metodę sekwencyjną na tej samej bieżącej masce.")
+                            .clicked()
+                        {
+                            compare_thinning = true;
+                        }
                         ui.checkbox(&mut self.overlays.show_skeleton, "Nakładka Skeleton");
                         ui.checkbox(
                             &mut self.overlays.show_feature_points,
@@ -775,6 +786,9 @@ impl PiwoApp {
             self.start_free_space(ui.ctx().clone());
         } else if run_current {
             self.trigger_current_source_analysis();
+        }
+        if compare_thinning {
+            self.run_thinning_comparison();
         }
     }
 
@@ -1147,6 +1161,7 @@ impl eframe::App for PiwoApp {
         self.render_central_canvas(ui);
         self.render_new_document_dialog(&ctx);
         self.render_import_window(&ctx);
+        self.render_thinning_comparison_window(&ctx);
     }
 }
 

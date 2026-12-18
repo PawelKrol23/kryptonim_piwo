@@ -45,7 +45,7 @@ W `piwo-analysis` zdefiniowano trzy traity stanowiące jawny kontrakt dla etapó
 2. **`ThinningMethod`** – przekształcenie `BinaryMask` w `Skeleton` (`PIWO02`, `PIWO06`, `PIWO15`):
    - `fn name(&self) -> &'static str`
    - `fn thin(&self, mask: &BinaryMask, cancel: &AtomicBool) -> Result<Skeleton, AnalysisError>`
-   - Implementacja produkcyjna: `GuoHallThinning` (`"guo-hall"`, `docs/algorithms/thinning-guo-hall.md`). Dostępny jest także adapter tożsamościowy `PassThroughThinning` (`"pass-through"`) dla wstępnie ścienionych masek 1 px. Kolejne metody (np. w `PIWO15`) implementują ten sam trait.
+   - Implementacja produkcyjna: `GuoHallThinning` (`"guo-hall"`, `docs/algorithms/thinning-guo-hall.md`). Dostępny jest także adapter tożsamościowy `PassThroughThinning` (`"pass-through"`) dla wstępnie ścienionych masek 1 px. Druga metoda `SequentialThinning` (`"sequential"`, `docs/algorithms/thinning-sequential.md`, `PIWO15`) implementuje ten sam trait; porównanie obu: `docs/algorithms/porownanie-thinning.md`.
 3. **`FeaturePointClassifier`** – ekstrakcja `FeaturePoint` ze `Skeleton` (`PIWO06`, `PIWO35`):
    - `fn name(&self) -> &'static str`
    - `fn classify(&self, skeleton: &Skeleton, cancel: &AtomicBool) -> Result<Vec<FeaturePoint>, AnalysisError>`

@@ -56,8 +56,8 @@ metody, więc sprawdzamy topologię i liczbę punktów, a położenia tylko tam,
 ## Dodanie nowej metody Thinning (PIWO15)
 
 1. Zaimplementuj `ThinningMethod` w `piwo-analysis` i wyeksportuj typ z `lib.rs`.
-2. Dopisz metodę w `thinning_methods()` w `crates/piwo-analysis/tests/thinning_methods.rs`
-   (miejsce oznaczone `TODO(PIWO15)`).
+2. Dopisz metodę w `thinning_methods()` w `crates/piwo-analysis/tests/thinning_methods.rs`.
+   Obecnie są tam `GuoHallThinning` i `SequentialThinning` (PIWO15).
 3. Uruchom `PROPTEST_CASES=20000 cargo test -p piwo-analysis --test thinning_methods`.
 
 Nieprzechodzący test oznacza, że metoda nie spełnia kontraktu Thinning z `AGENTS.md`. Przykład: klasyczny
@@ -69,4 +69,5 @@ Zhang–Suen usuwa cały blok 2×2, więc zmienia liczbę składowych. Testy spe
 - Test własności nie wymaga szkieletu bez bloków 2×2, bo Guo–Hall zostawia taki blok, gdy każdy jego
   piksel łączy osobną gałąź (test `guo_hall_keeps_a_2x2_block_joining_four_branches`, ograniczenie 5
   w [thinning-guo-hall.md](algorithms/thinning-guo-hall.md)).
-- Testy nie mierzą czasu działania. Porównanie czasu metod należy do PIWO15 (`cargo bench`).
+- Testy nie mierzą czasu działania. Porównanie czasu metod jest w
+  [porownanie-thinning.md](algorithms/porownanie-thinning.md) (`piwo-cli compare-thinning`).
