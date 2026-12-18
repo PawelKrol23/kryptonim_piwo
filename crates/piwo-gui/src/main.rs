@@ -8,6 +8,8 @@
 
 use std::path::{Path, PathBuf};
 
+mod layer_panel;
+
 use eframe::egui;
 use piwo_app::{
     AnalysisResult, BinaryMask, CellChange, DEFAULT_MAP_NAME, EditorSession, FeaturePointCategory,
@@ -373,6 +375,13 @@ impl PiwoApp {
 
     /// Applies the Active Tool to a clicked cell; an invalid edit only shows a message.
     fn apply_tool_at(&mut self, x: i64, y: i64) {
+        if self
+            .session
+            .current_map()
+            .is_some_and(|map| !map.active_layer().is_visible())
+        {
+            return;
+        }
         match self.session.apply_active_tool(x, y) {
             Ok(Some(_)) => self.status_message = None,
             Ok(None) => {}
@@ -580,25 +589,7 @@ impl PiwoApp {
                             let active_tool = self.session.active_tool();
                             requested_tool = render_tool_palette(ui, active_tool);
                             ui.add_space(4.0);
-                            ui.label("Aktywna warstwa:");
-                            for layer in map.layers() {
-                                let label = format!(
-                                    "{} (warstwa {})",
-                                    layer.name(),
-                                    layer_kind_label(layer.kind())
-                                );
-                                ui.push_id(layer.id(), |ui| {
-                                    ui.horizontal_wrapped(|ui| {
-                                        let mut visible = layer.is_visible();
-                                        if ui.checkbox(&mut visible, "Widoczna").changed() {
-                                            visibility = Some((layer.id(), visible));
-                                        }
-                                        if ui.radio(map.active_layer_id() == layer.id(), label).clicked() {
-                                            requested_active_layer = Some(layer.id());
-                                        }
-                                    });
-                                });
-                            }
+                            (requested_active_layer, visibility) = layer_panel::show(ui, map);
                             if !tool_fits_layer(active_tool, map.active_layer().kind()) {
                                 ui.colored_label(
                                     egui::Color32::from_rgb(230, 175, 70),
