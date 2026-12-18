@@ -5,8 +5,7 @@ use crate::error::DomainError;
 use crate::layer::LayerId;
 use crate::level_map::{LevelMap, MapChanged};
 
-/// Editor tool. `FloodFill` (`PIWO04`) and `Structure` placement (`PIWO16`) join as further
-/// variants.
+/// Editor tool. `Structure` placement (`PIWO16`) joins as a further variant.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Tool {
     /// Terrain Brush placing a `TerrainElement` of the given `TerrainType`.
@@ -15,6 +14,8 @@ pub enum Tool {
     ObjectBrush(ObjectType),
     /// Eraser removing the `PlacedElement` from the cell.
     Eraser,
+    /// Flood Fill replacing the connected `Region` of the cell with the given `TerrainType`.
+    FloodFill(TerrainType),
 }
 
 impl Default for Tool {
@@ -37,6 +38,7 @@ impl Tool {
             Self::TerrainBrush(terrain_type) => map.place_terrain(layer_id, x, y, terrain_type),
             Self::ObjectBrush(object_type) => map.place_object(layer_id, x, y, object_type),
             Self::Eraser => map.erase(layer_id, x, y),
+            Self::FloodFill(terrain_type) => map.flood_fill(layer_id, x, y, terrain_type),
         }
     }
 }

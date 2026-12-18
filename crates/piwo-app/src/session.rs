@@ -537,6 +537,27 @@ mod tests {
     }
 
     #[test]
+    fn every_catalogue_terrain_type_can_be_placed_without_changing_earlier_cells() {
+        let mut session = EditorSession::new();
+        session.create_new_map(8, 1).unwrap();
+        for (x, terrain_type) in (0i64..).zip(TerrainType::ALL) {
+            session.set_active_tool(Tool::TerrainBrush(terrain_type));
+            session.apply_active_tool(x, 0).unwrap();
+        }
+
+        let map = session.current_map().unwrap();
+        let placed: Vec<_> = map
+            .active_layer()
+            .elements()
+            .filter_map(|(_, _, element)| match element {
+                PlacedElement::Terrain(terrain) => terrain.terrain_type(),
+                PlacedElement::GameplayObject(_) => None,
+            })
+            .collect();
+        assert_eq!(placed, TerrainType::ALL.to_vec());
+    }
+
+    #[test]
     fn click_outside_document_is_error_and_does_not_change_map() {
         let mut session = EditorSession::new();
         session.create_new_map(4, 4).unwrap();

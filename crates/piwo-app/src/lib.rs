@@ -10,6 +10,7 @@ mod analysis;
 mod error;
 mod import;
 mod labels;
+mod library;
 mod mask_conversion;
 mod preprocessing;
 mod session;
@@ -33,6 +34,10 @@ pub use import::{
     structure_from_mask,
 };
 pub use labels::{layer_kind_label, object_type_label, terrain_type_label, tool_label};
+pub use library::{
+    LibraryGroup, LibraryGrouping, LibraryOpen, LibrarySort, LibrarySortKey, MAP_LIBRARY_FILE_NAME,
+    MapLibrary, NEVER_OPENED_GROUP_LABEL, format_last_opened,
+};
 pub use mask_conversion::{
     MaskConversionSource, convert_level_map_to_mask, format_binary_mask_preview,
     format_mask_zero_one_matrix,
@@ -54,6 +59,7 @@ pub use piwo_domain::{
     ObjectType, PlacedElement, Position, Selection, Structure, StructureElement, TerrainElement,
     TerrainType, Tool,
 };
+pub use piwo_io::MapLibraryEntry;
 pub use preprocessing::{
     PreprocessingExample, compare_ascii_mask_preprocessing, compare_file_mask_preprocessing,
     compare_mask_preprocessing, describe_mask_filter, describe_preprocessing,

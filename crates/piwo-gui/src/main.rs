@@ -11,6 +11,7 @@ mod terrain_variants;
 use std::path::{Path, PathBuf};
 
 mod layer_panel;
+mod map_library_window;
 mod thinning_comparison_window;
 
 use eframe::egui;
@@ -35,7 +36,7 @@ fn main() -> anyhow::Result<()> {
     eframe::run_native(
         "PIWO – Edytor Level Map",
         native_options,
-        Box::new(|_cc| Ok(Box::new(PiwoApp::new()))),
+        Box::new(|_cc| Ok(Box::new(PiwoApp::with_default_library()))),
     )
     .map_err(|err| anyhow::anyhow!("nie udało się uruchomić okna: {err}"))
 }
@@ -302,6 +303,9 @@ struct PiwoApp {
     import: ImportPanel,
     status_message: Option<String>,
     thinning_comparison: thinning_comparison_window::ThinningComparisonWindow,
+    library: Option<piwo_app::MapLibrary>,
+    library_error: Option<String>,
+    library_window: map_library_window::LibraryWindow,
 }
 
 impl Default for PiwoApp {
@@ -318,6 +322,9 @@ impl Default for PiwoApp {
             import: ImportPanel::default(),
             status_message: None,
             thinning_comparison: thinning_comparison_window::ThinningComparisonWindow::default(),
+            library: None,
+            library_error: None,
+            library_window: map_library_window::LibraryWindow::default(),
         }
     }
 }
@@ -325,6 +332,45 @@ impl Default for PiwoApp {
 impl PiwoApp {
     fn new() -> Self {
         Self::default()
+    }
+
+    /// Application with the Map Library stored in the user's data directory.
+    fn with_default_library() -> Self {
+        let mut app = Self::new();
+        match piwo_app::MapLibrary::default_index_path() {
+            Some(path) => app.load_library(&path),
+            None => {
+                app.library_error = Some(
+                    "Brak katalogu danych użytkownika: biblioteka map jest niedostępna.".to_owned(),
+                );
+            }
+        }
+        app
+    }
+
+    /// Loads the Map Library index from `path`; an error is shown in the library window.
+    fn load_library(&mut self, path: &Path) {
+        match piwo_app::MapLibrary::load(path) {
+            Ok(library) => {
+                self.library = Some(library);
+                self.library_error = None;
+            }
+            Err(err) => {
+                self.library = None;
+                self.library_error = Some(err.to_string());
+            }
+        }
+    }
+
+    fn handle_library_action(&mut self, action: map_library_window::LibraryAction) {
+        match action {
+            map_library_window::LibraryAction::Open(path) => self.open_map_from(&path),
+            map_library_window::LibraryAction::Remove(path) => {
+                if let Some(library) = &mut self.library {
+                    self.library_error = library.remove(&path).err().map(|err| err.to_string());
+                }
+            }
+        }
     }
 
     fn open_preprocessing_example(&mut self, example: PreprocessingExample) {
@@ -404,15 +450,23 @@ impl PiwoApp {
 
     /// Opens the `LevelMap` file at `path`; on error the current document stays unchanged.
     fn open_map_from(&mut self, path: &Path) {
-        match self.session.open_map_file(path) {
-            Ok(_) => {
+        let opened = match &mut self.library {
+            Some(library) => library
+                .open_map_now(&mut self.session, path)
+                .map(|open| open.index_error),
+            None => self.session.open_map_file(path).map(|_| None),
+        };
+        match opened {
+            Ok(index_error) => {
                 if let Some(map) = self.session.current_map() {
                     self.selection_form.reset_for_map(map);
-                    self.status_message = Some(format!(
-                        "Wczytano „{}” z pliku {}.",
-                        map.name(),
-                        path.display()
-                    ));
+                    let mut message =
+                        format!("Wczytano „{}” z pliku {}.", map.name(), path.display());
+                    if let Some(err) = index_error {
+                        message.push(' ');
+                        message.push_str(&err.to_string());
+                    }
+                    self.status_message = Some(message);
                 }
             }
             Err(err) => {
@@ -429,7 +483,17 @@ impl PiwoApp {
     /// Saves the open `LevelMap` to `path` and reports the outcome in the status bar.
     fn save_map_to(&mut self, path: &Path) {
         self.status_message = Some(match self.session.save_current_map(path) {
-            Ok(()) => format!("Zapisano mapę do pliku {}.", path.display()),
+            Ok(()) => {
+                let mut message = format!("Zapisano mapę do pliku {}.", path.display());
+                let name = self.session.current_map().map(|map| map.name().to_owned());
+                if let (Some(library), Some(name)) = (&mut self.library, name)
+                    && let Err(err) = library.record_saved(path, &name)
+                {
+                    message.push(' ');
+                    message.push_str(&err.to_string());
+                }
+                message
+            }
             Err(err) => err.to_string(),
         });
     }
@@ -497,6 +561,9 @@ impl PiwoApp {
                 });
                 if ui.button("Import obrazu…").clicked() {
                     self.import.open = true;
+                }
+                if ui.button("Biblioteka map…").clicked() {
+                    self.library_window.open = true;
                 }
 
                 if self.session.current_map().is_some() {
@@ -926,8 +993,12 @@ impl PiwoApp {
         if open_requested {
             self.open_map_with_dialog();
         }
-        if let Some((x, y)) = clicked_cell {
-            self.apply_tool_at(x, y);
+        if let Some(edit) = clicked_cell {
+            // Flood Fill acts once per click, not on every cell crossed by a drag.
+            let fills = matches!(self.session.active_tool(), Tool::FloodFill(_));
+            if edit.stroke_start || !fills {
+                self.apply_tool_at(edit.x, edit.y);
+            }
         }
     }
 
@@ -1162,6 +1233,15 @@ impl eframe::App for PiwoApp {
         self.render_new_document_dialog(&ctx);
         self.render_import_window(&ctx);
         self.render_thinning_comparison_window(&ctx);
+        if let Some(action) = map_library_window::show(
+            &ctx,
+            &mut self.library_window,
+            self.library.as_ref(),
+            self.library_error.as_deref(),
+            self.session.current_file(),
+        ) {
+            self.handle_library_action(action);
+        }
     }
 }
 
@@ -1492,20 +1572,36 @@ fn render_binary_mask_details(ui: &mut egui::Ui, mask: &BinaryMask, polarity: Ma
     }
 }
 
+/// Cell pointed at on the map canvas; `stroke_start` marks a click or the first frame of a
+/// drag.
+#[derive(Debug, Clone, Copy)]
+struct CanvasEdit {
+    x: i64,
+    y: i64,
+    stroke_start: bool,
+}
+
 /// Renders the Active Tool choice grouped by element kind; returns a newly selected `Tool`.
 fn render_tool_palette(ui: &mut egui::Ui, active_tool: Tool) -> Option<Tool> {
     let mut requested = None;
     ui.label(format!("Aktywne narzędzie: {}", tool_label(active_tool)));
-    ui.label("Pędzel terenu:");
+    ui.label("Pędzel terenu (katalog terenu):");
     ui.horizontal_wrapped(|ui| {
         for terrain_type in TerrainType::ALL {
             let tool = Tool::TerrainBrush(terrain_type);
-            if ui
-                .selectable_label(active_tool == tool, terrain_type_label(terrain_type))
-                .clicked()
-            {
-                requested = Some(tool);
-            }
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 3.0;
+                let (swatch, _) =
+                    ui.allocate_exact_size(egui::vec2(12.0, 12.0), egui::Sense::hover());
+                ui.painter()
+                    .rect_filled(swatch, 2.0, terrain_color(Some(terrain_type)));
+                if ui
+                    .selectable_label(active_tool == tool, terrain_type_label(terrain_type))
+                    .clicked()
+                {
+                    requested = Some(tool);
+                }
+            });
         }
     });
     ui.label("Pędzel obiektów:");
@@ -1526,13 +1622,25 @@ fn render_tool_palette(ui: &mut egui::Ui, active_tool: Tool) -> Option<Tool> {
     {
         requested = Some(Tool::Eraser);
     }
+    ui.label("Wypełnianie (Flood Fill):");
+    ui.horizontal_wrapped(|ui| {
+        for terrain_type in TerrainType::ALL {
+            let tool = Tool::FloodFill(terrain_type);
+            if ui
+                .selectable_label(active_tool == tool, terrain_type_label(terrain_type))
+                .clicked()
+            {
+                requested = Some(tool);
+            }
+        }
+    });
     requested
 }
 
 /// Whether `tool` places or removes elements on a `Layer` of `kind`.
 const fn tool_fits_layer(tool: Tool, kind: LayerKind) -> bool {
     match tool {
-        Tool::TerrainBrush(_) => matches!(kind, LayerKind::Terrain),
+        Tool::TerrainBrush(_) | Tool::FloodFill(_) => matches!(kind, LayerKind::Terrain),
         Tool::ObjectBrush(_) => matches!(kind, LayerKind::GameplayObject),
         Tool::Eraser => true,
     }
@@ -1543,6 +1651,8 @@ const fn terrain_color(terrain_type: Option<TerrainType>) -> egui::Color32 {
     match terrain_type {
         Some(TerrainType::Rock) => egui::Color32::from_rgb(130, 130, 140),
         Some(TerrainType::Soil) => egui::Color32::from_rgb(140, 100, 60),
+        Some(TerrainType::Sand) => egui::Color32::from_rgb(225, 200, 120),
+        Some(TerrainType::Ice) => egui::Color32::from_rgb(150, 210, 240),
         None => egui::Color32::from_rgb(95, 130, 85),
     }
 }
@@ -1566,7 +1676,7 @@ fn render_level_map_grid(
     analysis: Option<&AnalysisResult>,
     preprocessing: Option<&PreprocessingComparison>,
     overlays: OverlayVisibility,
-) -> Option<(i64, i64)> {
+) -> Option<CanvasEdit> {
     let dims = map.dimensions();
     let width_f = dims.width() as f32;
     let height_f = dims.height() as f32;
@@ -1784,12 +1894,14 @@ fn render_level_map_grid(
 
             // Cell under a click or drag, passed to the Active Tool
             let edited_cell = if response.clicked() || response.dragged() {
+                let stroke_start = response.clicked() || response.drag_started();
                 response.interact_pointer_pos().map(|pointer| {
                     let rel = pointer - rect.min;
-                    (
-                        (rel.x / cell_px).floor() as i64,
-                        (rel.y / cell_px).floor() as i64,
-                    )
+                    CanvasEdit {
+                        x: (rel.x / cell_px).floor() as i64,
+                        y: (rel.y / cell_px).floor() as i64,
+                        stroke_start,
+                    }
                 })
             } else {
                 None
@@ -1822,6 +1934,16 @@ mod tests {
     use piwo_app::TerrainElement;
 
     use super::*;
+
+    #[test]
+    fn terrain_catalogue_types_have_distinct_colours() {
+        let colours: std::collections::BTreeSet<_> = TerrainType::ALL
+            .into_iter()
+            .map(|terrain_type| terrain_color(Some(terrain_type)).to_array())
+            .collect();
+        assert_eq!(colours.len(), TerrainType::ALL.len());
+        assert!(!colours.contains(&terrain_color(None).to_array()));
+    }
 
     #[test]
     fn clicks_apply_active_tool_and_report_invalid_edits() {
@@ -1887,6 +2009,67 @@ mod tests {
                 .as_deref()
                 .is_some_and(|msg| msg.starts_with("Wczytano"))
         );
+    }
+
+    #[test]
+    fn library_lists_saved_map_and_records_only_successful_opens() {
+        let dir = std::env::temp_dir().join(format!("piwo-gui-library-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let index = dir.join("map_library.json");
+        let map_file = dir.join("arena.json");
+        std::fs::create_dir_all(&dir).unwrap();
+
+        let mut app = PiwoApp::new();
+        app.load_library(&index);
+        app.session.create_new_map_named("Arena", 5, 3).unwrap();
+        app.save_map_to(&map_file);
+        let entry = app
+            .library
+            .as_ref()
+            .unwrap()
+            .entry(&map_file)
+            .unwrap()
+            .clone();
+        assert_eq!(entry.name, "Arena");
+        assert_eq!(entry.last_opened, None);
+
+        app.handle_library_action(map_library_window::LibraryAction::Open(map_file.clone()));
+        let opened = app
+            .library
+            .as_ref()
+            .unwrap()
+            .entry(&map_file)
+            .unwrap()
+            .last_opened;
+        assert!(opened.is_some(), "{:?}", app.status_message);
+
+        std::fs::write(&map_file, "{ broken").unwrap();
+        app.handle_library_action(map_library_window::LibraryAction::Open(map_file.clone()));
+        let after_failure = app
+            .library
+            .as_ref()
+            .unwrap()
+            .entry(&map_file)
+            .unwrap()
+            .last_opened;
+        assert_eq!(after_failure, opened);
+
+        let mut restarted = PiwoApp::new();
+        restarted.load_library(&index);
+        let persisted = restarted
+            .library
+            .as_ref()
+            .unwrap()
+            .entry(&map_file)
+            .unwrap()
+            .last_opened;
+        assert_eq!(persisted, opened);
+
+        restarted
+            .handle_library_action(map_library_window::LibraryAction::Remove(map_file.clone()));
+        assert!(restarted.library.as_ref().unwrap().entries().is_empty());
+        assert!(map_file.exists());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

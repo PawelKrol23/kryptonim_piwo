@@ -1,7 +1,7 @@
-//! Minimal built-in catalogue of `TerrainType` and `ObjectType` definitions.
+//! Built-in catalogue of `TerrainType` (`PIWO29`) and `ObjectType` definitions.
 //!
-//! The terrain catalogue (`PIWO29`) may add further `TerrainType` entries and graphical
-//! variants; new enum variants do not change the editing rules.
+//! The selected `TerrainType` only affects newly placed `TerrainElement` values: elements
+//! store the type identifier, so changing the selection never rewrites existing cells.
 
 use serde::{Deserialize, Serialize};
 
@@ -10,11 +10,13 @@ use serde::{Deserialize, Serialize};
 pub enum TerrainType {
     Rock,
     Soil,
+    Sand,
+    Ice,
 }
 
 impl TerrainType {
     /// All terrain types in a fixed order.
-    pub const ALL: [Self; 2] = [Self::Rock, Self::Soil];
+    pub const ALL: [Self; 4] = [Self::Rock, Self::Soil, Self::Sand, Self::Ice];
 
     /// Stable identifier stored in `TerrainElement::terrain_type_id`.
     #[must_use]
@@ -22,6 +24,8 @@ impl TerrainType {
         match self {
             Self::Rock => "rock",
             Self::Soil => "soil",
+            Self::Sand => "sand",
+            Self::Ice => "ice",
         }
     }
 
@@ -63,6 +67,15 @@ mod tests {
     #[test]
     fn catalog_has_at_least_two_terrain_types() {
         assert!(TerrainType::ALL.len() >= 2);
+    }
+
+    #[test]
+    fn terrain_type_ids_are_unique() {
+        let ids: std::collections::BTreeSet<_> = TerrainType::ALL
+            .iter()
+            .map(|terrain_type| terrain_type.id())
+            .collect();
+        assert_eq!(ids.len(), TerrainType::ALL.len());
     }
 
     #[test]

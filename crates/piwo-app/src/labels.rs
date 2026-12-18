@@ -8,6 +8,8 @@ pub const fn terrain_type_label(terrain_type: TerrainType) -> &'static str {
     match terrain_type {
         TerrainType::Rock => "skała",
         TerrainType::Soil => "ziemia",
+        TerrainType::Sand => "piasek",
+        TerrainType::Ice => "lód",
     }
 }
 
@@ -42,12 +44,24 @@ pub fn tool_label(tool: Tool) -> String {
             format!("Pędzel obiektów: {}", object_type_label(object_type))
         }
         Tool::Eraser => "Gumka".to_owned(),
+        Tool::FloodFill(terrain_type) => {
+            format!("Wypełnianie: {}", terrain_type_label(terrain_type))
+        }
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn terrain_type_labels_are_distinct() {
+        let labels: std::collections::BTreeSet<_> = TerrainType::ALL
+            .into_iter()
+            .map(terrain_type_label)
+            .collect();
+        assert_eq!(labels.len(), TerrainType::ALL.len());
+    }
 
     #[test]
     fn tool_labels_name_the_selected_type() {
@@ -60,5 +74,9 @@ mod tests {
             "Pędzel obiektów: Klucz"
         );
         assert_eq!(tool_label(Tool::Eraser), "Gumka");
+        assert_eq!(
+            tool_label(Tool::FloodFill(TerrainType::Rock)),
+            "Wypełnianie: skała"
+        );
     }
 }

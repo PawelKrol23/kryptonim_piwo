@@ -7,6 +7,7 @@ use crate::catalog::{ObjectType, TerrainType};
 use crate::dimensions::Dimensions;
 use crate::element::{GameplayObject, PlacedElement, TerrainElement};
 use crate::error::DomainError;
+use crate::flood_fill::{FillKey, connected_region};
 use crate::layer::{Layer, LayerContent, LayerId, LayerKind};
 
 /// Default name assigned to a newly created `LevelMap`.
@@ -316,6 +317,42 @@ impl LevelMap {
         }
         self.layers[index].set_element(x, y, None)?;
         self.layers[index].update_terrain_variants(x, y);
+        Ok(Some(self.bump_version()))
+    }
+
+    /// Flood Fill (`PIWO04`): replaces the four-connected `Region` of `layer_id` that contains
+    /// `(x, y)` and matches its original contents with `terrain_type`.
+    ///
+    /// Only cells of the given terrain `Layer` change; other layers are untouched. Contents
+    /// match when both cells are empty or hold terrain of the same `TerrainType` (the
+    /// graphical variant is ignored). The start cell and the layer kind are validated before
+    /// any change. Filling a region that already holds `terrain_type` returns `Ok(None)`
+    /// without bumping `version`; otherwise the whole region changes in one `version` step.
+    pub fn flood_fill(
+        &mut self,
+        layer_id: LayerId,
+        x: u32,
+        y: u32,
+        terrain_type: TerrainType,
+    ) -> Result<Option<MapChanged>, DomainError> {
+        let index = self.checked_layer(layer_id, LayerKind::Terrain, x, y)?;
+        let replacement = FillKey::Terrain(terrain_type.id());
+        if FillKey::of(self.layers[index].element_at(x, y)) == replacement {
+            return Ok(None);
+        }
+
+        let region = connected_region(&self.layers[index], x, y);
+        let layer = &mut self.layers[index];
+        for &(cx, cy) in &region {
+            layer.set_element(
+                cx,
+                cy,
+                Some(PlacedElement::Terrain(TerrainElement::of(terrain_type))),
+            )?;
+        }
+        for &(cx, cy) in &region {
+            layer.update_terrain_variants(cx, cy);
+        }
         Ok(Some(self.bump_version()))
     }
 
