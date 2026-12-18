@@ -245,6 +245,16 @@ impl EditorSession {
         self.active_tool = tool;
     }
 
+    /// Visibility is independent of the active layer and the mask source.
+    pub fn set_layer_visibility(
+        &mut self,
+        id: LayerId,
+        visible: bool,
+    ) -> Result<Option<MapChanged>, AppError> {
+        let map = self.current_map.as_mut().ok_or(AppError::NoOpenDocument)?;
+        Ok(map.set_layer_visibility(id, visible)?)
+    }
+
     /// Switches the active `Layer` of the open document without changing its `version`.
     pub fn set_active_layer(&mut self, layer_id: LayerId) -> Result<(), AppError> {
         let map = self.current_map.as_mut().ok_or(AppError::NoOpenDocument)?;

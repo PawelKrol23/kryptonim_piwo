@@ -537,6 +537,7 @@ impl PiwoApp {
         let mut layer_toggles: Vec<(LayerId, bool)> = Vec::new();
         let mut requested_tool = None;
         let mut requested_active_layer = None;
+        let mut visibility = None;
         let mut requested_polarity = self.session.mask_source().polarity;
         let mut apply_selection = false;
         let mut clear_selection = false;
@@ -586,12 +587,17 @@ impl PiwoApp {
                                     layer.name(),
                                     layer_kind_label(layer.kind())
                                 );
-                                if ui
-                                    .radio(map.active_layer_id() == layer.id(), label)
-                                    .clicked()
-                                {
-                                    requested_active_layer = Some(layer.id());
-                                }
+                                ui.push_id(layer.id(), |ui| {
+                                    ui.horizontal_wrapped(|ui| {
+                                        let mut visible = layer.is_visible();
+                                        if ui.checkbox(&mut visible, "Widoczna").changed() {
+                                            visibility = Some((layer.id(), visible));
+                                        }
+                                        if ui.radio(map.active_layer_id() == layer.id(), label).clicked() {
+                                            requested_active_layer = Some(layer.id());
+                                        }
+                                    });
+                                });
                             }
                             if !tool_fits_layer(active_tool, map.active_layer().kind()) {
                                 ui.colored_label(
@@ -711,6 +717,11 @@ impl PiwoApp {
 
         if let Some(tool) = requested_tool {
             self.session.set_active_tool(tool);
+        }
+        if let Some((id, visible)) = visibility
+            && let Err(err) = self.session.set_layer_visibility(id, visible)
+        {
+            self.status_message = Some(err.to_string());
         }
         if let Some(layer_id) = requested_active_layer
             && let Err(err) = self.session.set_active_layer(layer_id)
