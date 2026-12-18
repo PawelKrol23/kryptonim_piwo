@@ -34,7 +34,7 @@ pub struct EditorSession {
     preprocessing: Vec<MaskFilter>,
     preprocessing_comparison: Option<(Vec<MaskFilter>, PreprocessingComparison)>,
     last_analysis: Option<AnalysisResult>,
-    analyzed_source: Option<MaskConversionSource>,
+    free_space: free_space::FreeSpaceState,
     current_file: Option<PathBuf>,
 }
 
@@ -86,6 +86,7 @@ impl EditorSession {
 
     /// Makes `map` the open document with a fresh mask source and no analysis or file.
     fn replace_document(&mut self, map: LevelMap) {
+        self.free_space.cancel_pending();
         let polarity = self.mask_source.polarity;
         self.mask_source = MaskConversionSource::for_map(&map, polarity);
         self.last_analysis = None;
@@ -354,11 +355,12 @@ impl EditorSession {
         let (Some(map), Some(res)) = (&self.current_map, &self.last_analysis) else {
             return false;
         };
-        self.analyzed_source.as_ref() == Some(&self.mask_source)
-            && res.source_id == map.id().to_string()
+        res.source_id == map.id().to_string()
             && res.source_version == map.version()
             && res.settings.polarity == self.mask_source.polarity
             && res.settings.preprocessing_steps == self.preprocessing
+            && (res.settings.polarity != MaskPolarity::FreeSpace
+                || self.free_space.source.as_ref() == Some(&self.mask_source))
     }
 
     /// Compares the current `BinaryMask` before and after the current `Preprocessing` steps
@@ -410,7 +412,10 @@ impl EditorSession {
             &self.preprocessing,
             &cancel,
         )?;
-        self.analyzed_source = Some(self.mask_source.clone());
+        self.free_space.cancel_pending();
+        if self.mask_source.polarity == MaskPolarity::FreeSpace {
+            self.free_space.source = Some(self.mask_source.clone());
+        }
         self.last_analysis = Some(result);
         Ok(self
             .last_analysis

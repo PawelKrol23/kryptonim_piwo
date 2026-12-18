@@ -97,3 +97,52 @@ fn changed_selection_rejects_pending_result() {
     assert!(session.poll_free_space_analysis(&job).unwrap().is_err());
     assert!(session.last_analysis().is_none());
 }
+
+fn completed_job(session: &mut EditorSession) -> piwo_app::FreeSpaceAnalysis {
+    let (tx, rx) = mpsc::channel();
+    let job = session
+        .start_free_space_analysis(move || tx.send(()).unwrap())
+        .unwrap();
+    rx.recv_timeout(Duration::from_secs(10)).unwrap();
+    job
+}
+
+#[test]
+fn older_result_cannot_replace_the_latest_for_identical_settings() {
+    let mut session = EditorSession::new();
+    session.create_new_map(5, 5).unwrap();
+    let old = completed_job(&mut session);
+    let latest = completed_job(&mut session);
+    session.poll_free_space_analysis(&latest).unwrap().unwrap();
+    assert!(session.poll_free_space_analysis(&old).unwrap().is_err());
+    assert!(session.is_last_analysis_current());
+}
+
+#[test]
+fn reopening_then_editing_can_reuse_a_version_but_not_its_result() {
+    let mut session = EditorSession::new();
+    session.create_new_map(5, 5).unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("map.json");
+    session.save_current_map(&file).unwrap();
+    session.set_active_tool(Tool::TerrainBrush(TerrainType::Rock));
+    session.apply_active_tool(0, 0).unwrap();
+    let old = completed_job(&mut session);
+    let version = session.current_map().unwrap().version();
+    session.open_map_file(&file).unwrap();
+    session.set_active_tool(Tool::TerrainBrush(TerrainType::Rock));
+    session.apply_active_tool(2, 2).unwrap();
+    assert_eq!(version, session.current_map().unwrap().version());
+    assert!(session.poll_free_space_analysis(&old).unwrap().is_err());
+    assert!(session.last_analysis().is_none());
+}
+
+#[test]
+fn newer_synchronous_analysis_supersedes_background_work() {
+    let mut session = EditorSession::new();
+    session.create_new_map(5, 5).unwrap();
+    let old = completed_job(&mut session);
+    session.run_current_analysis().unwrap();
+    assert!(session.poll_free_space_analysis(&old).unwrap().is_err());
+    assert!(session.is_last_analysis_current());
+}

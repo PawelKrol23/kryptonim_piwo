@@ -9,10 +9,31 @@ use std::sync::{
     mpsc::{self, Receiver, TryRecvError},
 };
 
+#[derive(Debug, Default)]
+pub(super) struct FreeSpaceState {
+    pending: Option<Arc<AtomicBool>>,
+    pub(super) source: Option<MaskConversionSource>,
+}
+
+impl FreeSpaceState {
+    pub(super) fn cancel_pending(&mut self) {
+        if let Some(token) = self.pending.take() {
+            token.store(true, Ordering::Relaxed);
+        }
+    }
+}
+
 pub struct FreeSpaceAnalysis {
     source: MaskConversionSource,
     cancel: Arc<AtomicBool>,
     receiver: Receiver<Result<AnalysisResult, AppError>>,
+}
+
+impl FreeSpaceAnalysis {
+    #[must_use]
+    pub fn is_cancelled(&self) -> bool {
+        self.cancel.load(Ordering::Relaxed)
+    }
 }
 
 impl Drop for FreeSpaceAnalysis {
@@ -22,7 +43,7 @@ impl Drop for FreeSpaceAnalysis {
 }
 
 impl EditorSession {
-    /// Keep the handle for the newest request only. Dropping it cancels processing.
+    /// A new request supersedes older handles, even for an identical input.
     pub fn start_free_space_analysis(
         &mut self,
         wake: impl FnOnce() + Send + 'static,
@@ -47,6 +68,8 @@ impl EditorSession {
                 wake();
             })
             .map_err(|e| format!("Nie można rozpocząć analizy wolnej przestrzeni ({e})."))?;
+        self.free_space.cancel_pending();
+        self.free_space.pending = Some(cancel.clone());
         self.mask_source = source.clone();
         Ok(FreeSpaceAnalysis {
             source,
@@ -60,6 +83,15 @@ impl EditorSession {
         &mut self,
         job: &FreeSpaceAnalysis,
     ) -> Option<Result<(), String>> {
+        // Versions can repeat after reopening a file. The token belongs to one request only.
+        if !self
+            .free_space
+            .pending
+            .as_ref()
+            .is_some_and(|token| Arc::ptr_eq(token, &job.cancel))
+        {
+            return Some(Err("To żądanie analizy nie jest już aktualne.".into()));
+        }
         let result = match job.receiver.try_recv() {
             Err(TryRecvError::Empty) => return None,
             Err(TryRecvError::Disconnected) => {
@@ -78,7 +110,8 @@ impl EditorSession {
                 "Dane zmieniły się podczas analizy. Uruchom ją ponownie.".into(),
             ));
         }
-        self.analyzed_source = Some(job.source.clone());
+        self.free_space.pending = None;
+        self.free_space.source = Some(job.source.clone());
         self.last_analysis = Some(result);
         Some(Ok(()))
     }
