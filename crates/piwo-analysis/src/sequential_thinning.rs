@@ -16,8 +16,10 @@ use crate::skeleton::Skeleton;
 /// Each iteration runs four directional passes (north, south, east, west border). A pass
 /// first collects the foreground pixels whose 4-neighbour in that direction is background
 /// and then visits them in row-major order. A visited pixel is deleted at once, on the
-/// current mask, when it is a simple point (8-connectivity number of Yokoi et al. equal to
-/// `1`) and has at least two 8-neighbours. Iterations stop when a full iteration deletes
+/// current mask, when it is a simple point for both 8- and 4-connectivity (Yokoi et al.
+/// connectivity numbers `N8 == 1` and `N4 == 1`) and has at least two 8-neighbours. The
+/// 4-connectivity check keeps corners and junction centres of lines that are already one
+/// pixel wide. Iterations stop when a full iteration deletes
 /// nothing, so `thin(thin(x)) == thin(x)`.
 ///
 /// Deleting only simple points one at a time preserves the number of 8-connected foreground
