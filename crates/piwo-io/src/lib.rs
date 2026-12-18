@@ -3,10 +3,14 @@
 
 #![forbid(unsafe_code)]
 
+mod image_import;
+
 use std::path::{Path, PathBuf};
 
 use piwo_analysis::{AnalysisError, AnalysisResult, BinaryMask, mask_from_ascii};
 use thiserror::Error;
+
+pub use image_import::{ImageImportError, decode_image, read_image};
 
 /// I/O and serialization errors returned by `piwo-io`.
 #[derive(Debug, Error)]

@@ -1,30 +1,30 @@
-//! **Segmentation** obrazu w skali szarości do **Binary Mask**: próg stały lub Otsu.
-//! Parametry i konwencje: `docs/algorithms/segmentation.md`.
+//! `Segmentation` of a grayscale image into a `BinaryMask`: fixed threshold or Otsu.
+//! Parameters and conventions: `docs/algorithms/segmentation.md`.
 
 use serde::{Deserialize, Serialize};
 
 use crate::image::GrayImage;
 use crate::mask::BinaryMask;
 
-/// Sposób wyznaczenia progu.
+/// How the threshold is chosen.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Threshold {
-    /// Próg zadany przez użytkownika.
+    /// Threshold given by the user.
     Fixed(u8),
-    /// Próg wyznaczony metodą Otsu.
+    /// Threshold computed with Otsu's method.
     Otsu,
 }
 
-/// Która klasa jest obiektem (wartość 1 w masce).
+/// Which class is the object (value `1` in the mask).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Foreground {
-    /// Piksele o jasności `<= próg` (np. ciemny szkic na jasnym tle).
+    /// Pixels with intensity `<= threshold` (e.g. a dark sketch on a light background).
     Dark,
-    /// Piksele o jasności `> próg`.
+    /// Pixels with intensity `> threshold`.
     Light,
 }
 
-/// Ustawienia **Segmentation**.
+/// `Segmentation` settings.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SegmentationSettings {
     pub threshold: Threshold,
@@ -40,19 +40,20 @@ impl Default for SegmentationSettings {
     }
 }
 
-/// Próg Otsu: maksymalizuje wariancję międzyklasową. Klasa niska to `<= próg`.
-/// Remis rozstrzyga najmniejszy próg. Dla obrazu jednolitego (brak podziału na dwie
-/// niepuste klasy) zwraca `None`.
+/// Otsu threshold maximising the between-class variance; the low class is `<= threshold`.
+///
+/// Ties resolve to the smallest threshold. Returns `None` for a uniform image, which has no
+/// split into two non-empty classes.
+#[must_use]
 pub fn otsu_threshold(image: &GrayImage) -> Option<u8> {
     let mut histogram = [0u64; 256];
     for &v in image.data() {
         histogram[usize::from(v)] += 1;
     }
     let total: u64 = histogram.iter().sum();
-    let sum_all: u64 = histogram
-        .iter()
-        .enumerate()
-        .map(|(level, &count)| level as u64 * count)
+    let sum_all: u64 = (0u64..)
+        .zip(histogram.iter())
+        .map(|(level, &count)| level * count)
         .sum();
 
     let mut weight_low = 0u64;
@@ -80,8 +81,10 @@ pub fn otsu_threshold(image: &GrayImage) -> Option<u8> {
     best.map(|(level, _)| level)
 }
 
-/// **Segmentation** do **Binary Mask** o wymiarach obrazu. Dla Otsu na obrazie
-/// jednolitym wynikiem jest maska pusta (brak wykrywalnej struktury).
+/// `Segmentation` into a `BinaryMask` with the image dimensions.
+///
+/// With Otsu on a uniform image the result is an empty mask (no detectable structure).
+#[must_use]
 pub fn segment(image: &GrayImage, settings: &SegmentationSettings) -> BinaryMask {
     let threshold = match settings.threshold {
         Threshold::Fixed(t) => Some(t),
@@ -104,7 +107,6 @@ pub fn segment(image: &GrayImage, settings: &SegmentationSettings) -> BinaryMask
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::testing::mask_to_ascii;
 
     fn gray(v: &[u8], w: u32, h: u32) -> GrayImage {
         GrayImage::new(w, h, v.to_vec()).unwrap()
@@ -128,7 +130,7 @@ mod tests {
                     foreground: fg,
                 },
             );
-            assert!(m.is_empty());
+            assert!(m.is_empty_foreground());
         }
     }
 
@@ -136,7 +138,7 @@ mod tests {
     fn dark_foreground_marks_dark_strokes() {
         let img = gray(&[255, 0, 255, 255, 0, 255], 3, 2);
         let m = segment(&img, &SegmentationSettings::default());
-        assert_eq!(mask_to_ascii(&m), ".#.\n.#.");
+        assert_eq!(m.to_ascii(), ".#.\n.#.");
     }
 
     #[test]
@@ -157,9 +159,9 @@ mod tests {
                 foreground: Foreground::Light,
             },
         );
-        assert_eq!(mask_to_ascii(&dark), "##\n.#");
-        assert_eq!(mask_to_ascii(&light), "..\n#.");
-        assert_eq!(dark.count_ones() + light.count_ones(), 4);
+        assert_eq!(dark.to_ascii(), "##\n.#");
+        assert_eq!(light.to_ascii(), "..\n#.");
+        assert_eq!(dark.foreground_count() + light.foreground_count(), 4);
     }
 
     #[test]
@@ -172,7 +174,7 @@ mod tests {
                 foreground: Foreground::Dark,
             },
         );
-        assert_eq!(all.count_ones(), 2);
+        assert!(all.is_full_foreground());
         let none = segment(
             &img,
             &SegmentationSettings {
@@ -180,7 +182,7 @@ mod tests {
                 foreground: Foreground::Light,
             },
         );
-        assert!(none.is_empty());
+        assert!(none.is_empty_foreground());
     }
 
     #[test]

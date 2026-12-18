@@ -6,7 +6,7 @@ rozdzielczości; **Component** wyznaczamy osobno po klasyfikacji pikseli.
 
 ## Segmentation
 
-Wejście: obraz w skali szarości po **Preprocessing** (patrz `preprocessing.md`).
+Wejście: obraz w skali szarości po **Preprocessing** obrazu (patrz `image-preprocessing.md`).
 
 - **Próg stały** `Fixed(t)`: klasa niska to piksele `<= t`, klasa wysoka to `> t`.
 - **Próg Otsu** `Otsu`: próg maksymalizujący wariancję międzyklasową histogramu 256 poziomów
@@ -35,8 +35,9 @@ dotyka krawędzi maski (kontrakt 4, traktowanie brzegu jest jawne).
 ## Binary Mask i brzeg
 
 Maska ma wymiary obrazu (lub zaznaczonego fragmentu), układ wierszowy `y * width + x`, wartości 0/1.
-Poza maską obowiązuje zero padding (`BinaryMask::get` zwraca `false`). Maska zapamiętuje przesunięcie
-fragmentu w obrazie (`MaskTransform`), żeby wynik można było odnieść do źródła.
+Poza maską obowiązuje zero padding (`BinaryMask::get_zero_padded` zwraca 0). Maska zapamiętuje
+przesunięcie fragmentu w obrazie (`CoordinateTransform`, skala 1), żeby wynik można było odnieść do
+źródła.
 
 ## Structure z maski (import)
 

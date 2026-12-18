@@ -1,26 +1,30 @@
-//! Dekodowanie plików PNG/JPEG do surowego bufora RGB8 (PIWO01).
+//! Decoding PNG/JPEG files into raw RGB8 buffers (`PIWO01`).
 //!
-//! Crate `image` służy wyłącznie do zdekodowania pliku; całe przetwarzanie obrazu jest
-//! w `piwo-analysis`.
+//! The `image` crate only decodes the file; all image processing lives in `piwo-analysis`.
 
 use std::path::Path;
 
 use piwo_analysis::{AnalysisError, RgbImage};
 use thiserror::Error;
 
-/// Błąd importu obrazu; komunikaty są przeznaczone dla użytkownika.
+/// Errors returned when reading or decoding an image file.
 #[derive(Debug, Error)]
 pub enum ImageImportError {
-    #[error("nie udało się odczytać pliku: {0}")]
+    /// The file could not be read.
+    #[error("failed to read image file: {0}")]
     Io(#[from] std::io::Error),
-    #[error("plik nie jest poprawnym obrazem PNG ani JPEG: {0}")]
+
+    /// The bytes are not a valid PNG or JPEG image.
+    #[error("file is not a valid PNG or JPEG image: {0}")]
     Decode(String),
-    #[error("obraz ma niepoprawne wymiary: {0}")]
+
+    /// The decoded image has invalid dimensions.
+    #[error("decoded image is invalid: {0}")]
     InvalidImage(#[from] AnalysisError),
 }
 
-/// Dekoduje bajty pliku (format rozpoznawany po nagłówku) do RGB8. Kanał alfa jest
-/// odrzucany, a piksele zachowują oryginalną rozdzielczość.
+/// Decodes file bytes (format detected from the header) into RGB8. The alpha channel is
+/// dropped and pixels keep the original resolution.
 pub fn decode_image(bytes: &[u8]) -> Result<RgbImage, ImageImportError> {
     let decoded =
         image::load_from_memory(bytes).map_err(|err| ImageImportError::Decode(err.to_string()))?;
@@ -29,7 +33,7 @@ pub fn decode_image(bytes: &[u8]) -> Result<RgbImage, ImageImportError> {
     Ok(RgbImage::new(width, height, rgb.into_raw())?)
 }
 
-/// Wczytuje i dekoduje plik obrazu.
+/// Reads and decodes an image file.
 pub fn read_image(path: &Path) -> Result<RgbImage, ImageImportError> {
     let bytes = std::fs::read(path)?;
     decode_image(&bytes)
@@ -42,10 +46,10 @@ mod tests {
     use super::*;
 
     fn png_bytes(width: u32, height: u32, pixels: Vec<u8>) -> Vec<u8> {
-        let img = image::RgbImage::from_raw(width, height, pixels).expect("rozmiar bufora");
+        let img = image::RgbImage::from_raw(width, height, pixels).expect("buffer size");
         let mut out = Cursor::new(Vec::new());
         img.write_to(&mut out, image::ImageFormat::Png)
-            .expect("kodowanie PNG");
+            .expect("PNG encoding");
         out.into_inner()
     }
 
@@ -63,7 +67,7 @@ mod tests {
     #[test]
     fn garbage_and_empty_bytes_give_decode_error() {
         assert!(matches!(
-            decode_image(b"to nie jest obraz"),
+            decode_image(b"not an image"),
             Err(ImageImportError::Decode(_))
         ));
         assert!(matches!(
@@ -85,11 +89,11 @@ mod tests {
     #[test]
     fn read_image_reads_file_and_reports_missing_file() {
         let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("szkic.png");
+        let path = dir.path().join("sketch.png");
         std::fs::write(&path, png_bytes(1, 1, vec![1, 2, 3])).unwrap();
         assert_eq!(read_image(&path).unwrap().pixel(0, 0), Some([1, 2, 3]));
 
-        let missing = dir.path().join("brak.png");
+        let missing = dir.path().join("missing.png");
         assert!(matches!(read_image(&missing), Err(ImageImportError::Io(_))));
     }
 }

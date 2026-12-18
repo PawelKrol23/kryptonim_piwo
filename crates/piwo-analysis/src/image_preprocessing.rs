@@ -1,19 +1,20 @@
-//! **Preprocessing** obrazu przed **Segmentation**: konwersja barw i filtr medianowy.
-//! Parametry i konwencje: `docs/algorithms/preprocessing.md`.
+//! Image `Preprocessing` before `Segmentation`: colour conversion and a median filter.
+//! Parameters and conventions: `docs/algorithms/image-preprocessing.md`.
 
 use serde::{Deserialize, Serialize};
 
 use crate::image::{GrayImage, RgbImage};
 
-/// Ustawienia **Preprocessing**; filtr można wyłączyć.
+/// Image `Preprocessing` settings; the filter can be disabled.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub struct PreprocessingSettings {
-    /// Filtr medianowy 3×3 po konwersji do skali szarości.
+pub struct ImagePreprocessingSettings {
+    /// 3x3 median filter applied after grayscale conversion.
     pub median_filter: bool,
 }
 
-/// Konwersja RGB → skala szarości, luminancja `(299 R + 587 G + 114 B) / 1000`
-/// (arytmetyka całkowita z zaokrągleniem do najbliższej).
+/// RGB to grayscale conversion, luminance `(299 R + 587 G + 114 B) / 1000`
+/// (integer arithmetic rounded to the nearest value).
+#[must_use]
 pub fn to_grayscale(image: &RgbImage) -> GrayImage {
     let data: Vec<u8> = image
         .data()
@@ -22,14 +23,16 @@ pub fn to_grayscale(image: &RgbImage) -> GrayImage {
         .iter()
         .map(|px| {
             let sum = 299 * u32::from(px[0]) + 587 * u32::from(px[1]) + 114 * u32::from(px[2]);
+            // The weights sum to 1000, so the rounded quotient never exceeds 255.
             ((sum + 500) / 1000) as u8
         })
         .collect();
     GrayImage::from_valid(image.width(), image.height(), data)
 }
 
-/// Filtr medianowy 3×3. Na brzegu okno obejmuje tylko piksele leżące w obrazie
-/// (mediana z 4, 6 lub 9 wartości; dla parzystej liczby bierzemy dolną medianę).
+/// 3x3 median filter. At the border the window contains only pixels inside the image
+/// (median of 4, 6 or 9 values; for an even count the lower median is taken).
+#[must_use]
 pub fn median_filter_3x3(image: &GrayImage) -> GrayImage {
     let (w, h) = (i64::from(image.width()), i64::from(image.height()));
     let mut out = Vec::with_capacity(image.data().len());
@@ -55,8 +58,9 @@ pub fn median_filter_3x3(image: &GrayImage) -> GrayImage {
     GrayImage::from_valid(image.width(), image.height(), out)
 }
 
-/// Pełny **Preprocessing**: skala szarości, opcjonalnie filtr medianowy.
-pub fn preprocess(image: &RgbImage, settings: &PreprocessingSettings) -> GrayImage {
+/// Full image `Preprocessing`: grayscale conversion, optionally followed by the median filter.
+#[must_use]
+pub fn preprocess_image(image: &RgbImage, settings: &ImagePreprocessingSettings) -> GrayImage {
     let gray = to_grayscale(image);
     if settings.median_filter {
         median_filter_3x3(&gray)
@@ -96,14 +100,14 @@ mod tests {
     #[test]
     fn median_removes_single_pixel_noise() {
         let mut v = vec![0u8; 25];
-        v[12] = 255; // pojedynczy szum w środku
+        v[12] = 255; // single noise pixel in the centre
         let out = median_filter_3x3(&gray(&v, 5, 5));
         assert!(out.data().iter().all(|&p| p == 0));
     }
 
     #[test]
     fn median_removes_thin_line_which_documents_loss_of_structure() {
-        // Linia o grubości 1 px znika: ograniczenie filtra opisane w dokumentacji.
+        // A 1 px line disappears: a filter limitation described in the documentation.
         let mut v = vec![0u8; 25];
         for x in 0..5 {
             v[2 * 5 + x] = 255;
@@ -136,16 +140,16 @@ mod tests {
     #[test]
     fn disabled_filter_returns_plain_grayscale() {
         let img = rgb(&[[10, 10, 10], [250, 250, 250], [10, 10, 10]], 3, 1);
-        let off = preprocess(
+        let off = preprocess_image(
             &img,
-            &PreprocessingSettings {
+            &ImagePreprocessingSettings {
                 median_filter: false,
             },
         );
         assert_eq!(off, to_grayscale(&img));
-        let on = preprocess(
+        let on = preprocess_image(
             &img,
-            &PreprocessingSettings {
+            &ImagePreprocessingSettings {
                 median_filter: true,
             },
         );

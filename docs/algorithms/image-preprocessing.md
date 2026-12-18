@@ -1,6 +1,6 @@
 # Preprocessing obrazu (PIWO01)
 
-Implementacja: `crates/piwo-analysis/src/preprocessing.rs`. Własny kod w czystym Rust, bez bibliotek
+Implementacja: `crates/piwo-analysis/src/image_preprocessing.rs`. Własny kod w czystym Rust, bez bibliotek
 do przetwarzania obrazu; crate `image` dekoduje wyłącznie plik do bufora RGB8.
 
 ## Kroki
@@ -13,7 +13,7 @@ do przetwarzania obrazu; crate `image` dekoduje wyłącznie plik do bufora RGB8.
    jasności z okna 3×3.
    Źródło: Tukey, J. W., *Exploratory Data Analysis*, Addison-Wesley, 1977.
 
-## Parametry (`PreprocessingSettings`)
+## Parametry (`ImagePreprocessingSettings`)
 
 | Parametr | Zakres | Domyślnie | Znaczenie |
 |---|---|---|---|
@@ -34,3 +34,5 @@ do przetwarzania obrazu; crate `image` dekoduje wyłącznie plik do bufora RGB8.
   `median_removes_thin_line_which_documents_loss_of_structure`). Przy cienkich szkicach filtr
   należy wyłączyć.
 - Kanał alfa jest odrzucany przy dekodowaniu; półprzezroczyste piksele zachowują swój kolor RGB.
+
+Preprocessing maski przed **Thinning** (PIWO05) to osobny krok, opisany w `mask-preprocessing.md`.

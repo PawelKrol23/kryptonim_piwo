@@ -1,47 +1,78 @@
-//! Import obrazu RGB do **Structure** (PIWO01).
+//! Importing an RGB image into a `Structure` (`PIWO01`).
 //!
-//! Przepływ: [`load_image`] → [`preview_mask`] (podgląd przed potwierdzeniem) →
-//! [`structure_from_mask`] z jawną skalą i punktem zakotwiczenia. Konwencje:
+//! Flow: [`load_image`], then [`preview_mask`] (preview before confirmation), then
+//! [`structure_from_mask`] with an explicit scale and anchor point. Conventions:
 //! `docs/algorithms/segmentation.md`.
 
 use std::path::Path;
 
 use piwo_analysis::{
-    AnalysisError, BinaryMask, MaskTransform, PreprocessingSettings, RgbImage,
-    SegmentationSettings, preprocess, segment,
+    AnalysisError, BinaryMask, CoordinateTransform, ImagePreprocessingSettings, RgbImage,
+    SegmentationSettings, preprocess_image, segment,
 };
 use piwo_domain::{
-    LayerKind, PlacedElement, Position, Structure, StructureElement, StructureError,
-    TerrainElement, TerrainType,
+    DomainError, LayerKind, PlacedElement, Position, Structure, StructureElement, TerrainElement,
+    TerrainType,
 };
 use piwo_io::ImageImportError;
 use thiserror::Error;
 
-/// Błąd importu; komunikaty są gotowe do pokazania użytkownikowi.
+/// Import errors with Polish messages ready to show to the user.
 #[derive(Debug, Error)]
 pub enum ImportError {
-    #[error(transparent)]
-    Load(#[from] ImageImportError),
-    #[error("zaznaczony fragment jest niepoprawny: {0}")]
+    /// The image file could not be read.
+    #[error("Nie udało się odczytać pliku obrazu: {0}")]
+    FileRead(std::io::Error),
+
+    /// The file is not a valid PNG or JPEG image.
+    #[error("Plik nie jest poprawnym obrazem PNG ani JPEG ({0}).")]
+    NotAnImage(String),
+
+    /// The decoded image has invalid dimensions.
+    #[error("Obraz ma niepoprawne wymiary.")]
+    InvalidImage(AnalysisError),
+
+    /// The selected image fragment is empty or extends outside the image.
+    #[error("Zaznaczony fragment musi mieć dodatnie wymiary i mieścić się w obrazie.")]
     InvalidSelection(AnalysisError),
-    #[error("skala (liczba pikseli na komórkę) musi być dodatnia")]
+
+    /// Pixels per cell must be at least `1`.
+    #[error("Skala (liczba pikseli na komórkę) musi być dodatnia.")]
     InvalidScale,
-    #[error("punkt zakotwiczenia ({x}, {y}) leży poza maską {width}×{height}")]
+
+    /// The anchor pixel lies outside the mask.
+    #[error("Punkt zakotwiczenia ({x}, {y}) leży poza maską {width} × {height}.")]
     AnchorOutOfBounds {
         x: u32,
         y: u32,
         width: u32,
         height: u32,
     },
-    #[error("segmentacja nie znalazła żadnej struktury w zaznaczonym fragmencie")]
+
+    /// `Segmentation` found no foreground, or no cell reached the half-pixel rule.
+    #[error("Segmentacja nie znalazła żadnej struktury w zaznaczonym fragmencie.")]
     EmptyMask,
-    #[error("wynik jest zbyt duży, aby go zapisać jako strukturę")]
+
+    /// Local positions do not fit in the `Structure` coordinate range.
+    #[error("Wynik jest zbyt duży, aby zapisać go jako strukturę.")]
     TooLarge,
-    #[error(transparent)]
-    Structure(#[from] StructureError),
+
+    /// The `Structure` failed domain validation.
+    #[error("Nie udało się utworzyć struktury: {0}")]
+    Structure(DomainError),
 }
 
-/// Prostokąt w pikselach obrazu.
+impl From<ImageImportError> for ImportError {
+    fn from(err: ImageImportError) -> Self {
+        match err {
+            ImageImportError::Io(source) => Self::FileRead(source),
+            ImageImportError::Decode(detail) => Self::NotAnImage(detail),
+            ImageImportError::InvalidImage(source) => Self::InvalidImage(source),
+        }
+    }
+}
+
+/// Rectangle in image pixels.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ImageSelection {
     pub x: u32,
@@ -50,31 +81,31 @@ pub struct ImageSelection {
     pub height: u32,
 }
 
-/// Ustawienia podglądu: **Preprocessing** i **Segmentation**.
+/// Preview settings: image `Preprocessing` and `Segmentation`.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct ImportSettings {
-    pub preprocessing: PreprocessingSettings,
+    pub preprocessing: ImagePreprocessingSettings,
     pub segmentation: SegmentationSettings,
 }
 
-/// Jawne odwzorowanie piksel → komórka oraz punkt zakotwiczenia.
+/// Explicit pixel-to-cell mapping and anchor point (contract 2).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct StructureParams {
-    /// Liczba pikseli maski na jedną komórkę (>= 1).
+    /// Mask pixels per cell (`>= 1`).
     pub scale: u32,
-    /// Punkt zakotwiczenia w pikselach maski; jego komórka ma pozycję lokalną (0, 0).
+    /// Anchor point in mask pixels; its cell gets local position `(0, 0)`.
     pub anchor: (u32, u32),
-    /// Rodzaj terenu tworzonych elementów.
+    /// `TerrainType` of the created elements.
     pub terrain_type: TerrainType,
 }
 
-/// Wczytuje obraz z pliku (PNG/JPEG) do RGB8.
+/// Reads an image file (PNG/JPEG) into RGB8.
 pub fn load_image(path: &Path) -> Result<RgbImage, ImportError> {
     Ok(piwo_io::read_image(path)?)
 }
 
-/// Podgląd maski: **Preprocessing** i **Segmentation** wybranego fragmentu (`None` = cały
-/// obraz). Maska zapamiętuje przesunięcie fragmentu w obrazie.
+/// Mask preview: image `Preprocessing` and `Segmentation` of the selected fragment (`None`
+/// means the whole image). The mask records the fragment offset in the image.
 pub fn preview_mask(
     image: &RgbImage,
     selection: Option<ImageSelection>,
@@ -89,19 +120,18 @@ pub fn preview_mask(
             (s.x, s.y),
         ),
     };
-    let gray = preprocess(&part, &settings.preprocessing);
+    let gray = preprocess_image(&part, &settings.preprocessing);
     let mask = segment(&gray, &settings.segmentation);
-    let transform = MaskTransform {
-        offset_x: i32::try_from(offset.0).map_err(|_| ImportError::TooLarge)?,
-        offset_y: i32::try_from(offset.1).map_err(|_| ImportError::TooLarge)?,
-        scale: 1,
-    };
+    let transform =
+        CoordinateTransform::new(offset.0, offset.1, 1).map_err(ImportError::InvalidSelection)?;
     Ok(mask.with_transform(transform))
 }
 
-/// Tworzy **Structure** z maski. Siatka komórek zaczyna się w lewym górnym rogu maski;
-/// komórka jest zajęta, gdy co najmniej połowa jej pikseli (liczonych tylko w obrębie
-/// maski) ma wartość 1. Pozycje lokalne liczone są względem komórki punktu zakotwiczenia.
+/// Creates a `Structure` from a mask.
+///
+/// The cell grid starts at the top-left corner of the mask. A cell is occupied when at least
+/// half of its pixels (counting only pixels inside the mask) have value `1`. Local positions
+/// are relative to the cell containing the anchor point.
 pub fn structure_from_mask(
     mask: &BinaryMask,
     params: &StructureParams,
@@ -119,7 +149,7 @@ pub fn structure_from_mask(
             height,
         });
     }
-    if mask.is_empty() {
+    if mask.is_empty_foreground() {
         return Err(ImportError::EmptyMask);
     }
 
@@ -131,12 +161,15 @@ pub fn structure_from_mask(
     for cy in 0..cells_y {
         for cx in 0..cells_x {
             let (x0, y0) = (cx * scale, cy * scale);
-            let (x1, y1) = ((x0 + scale).min(width), (y0 + scale).min(height));
+            let (x1, y1) = (
+                x0.saturating_add(scale).min(width),
+                y0.saturating_add(scale).min(height),
+            );
             let total = u64::from(x1 - x0) * u64::from(y1 - y0);
             let mut ones = 0u64;
             for y in y0..y1 {
                 for x in x0..x1 {
-                    if mask.get(i64::from(x), i64::from(y)) {
+                    if mask.get(x, y) == Ok(1) {
                         ones += 1;
                     }
                 }
@@ -149,9 +182,7 @@ pub fn structure_from_mask(
                 elements.push(StructureElement {
                     offset: Position::new(local_x, local_y),
                     layer_kind: LayerKind::Terrain,
-                    element: PlacedElement::Terrain(TerrainElement {
-                        terrain_type: params.terrain_type,
-                    }),
+                    element: PlacedElement::Terrain(TerrainElement::of(params.terrain_type)),
                 });
             }
         }
@@ -159,14 +190,18 @@ pub fn structure_from_mask(
     if elements.is_empty() {
         return Err(ImportError::EmptyMask);
     }
-    Ok(Structure::new(elements)?)
+    Structure::new(elements).map_err(ImportError::Structure)
 }
 
 #[cfg(test)]
 mod tests {
-    use piwo_analysis::testing::{mask_from_ascii, mask_to_ascii};
+    use piwo_analysis::mask_from_ascii;
 
     use super::*;
+
+    fn mask(ascii: &str) -> BinaryMask {
+        mask_from_ascii(ascii).unwrap()
+    }
 
     fn params(scale: u32, anchor: (u32, u32)) -> StructureParams {
         StructureParams {
@@ -190,35 +225,37 @@ mod tests {
 
     #[test]
     fn structure_uses_scale_one_and_anchor_offsets() {
-        let s = structure_from_mask(&mask_from_ascii("##\n.#"), &params(1, (1, 1))).unwrap();
+        let s = structure_from_mask(&mask("##\n.#"), &params(1, (1, 1))).unwrap();
         assert_eq!(offsets(&s), vec![(-1, -1), (0, -1), (0, 0)]);
+        assert!(s.elements().iter().all(|e| {
+            e.element == PlacedElement::Terrain(TerrainElement::of(TerrainType::Rock))
+        }));
     }
 
     #[test]
     fn scale_groups_pixels_into_cells_with_half_rule() {
-        let m = mask_from_ascii("##..\n##.#");
-        let s = structure_from_mask(&m, &params(2, (0, 0))).unwrap();
+        let s = structure_from_mask(&mask("##..\n##.#"), &params(2, (0, 0))).unwrap();
         assert_eq!(offsets(&s), vec![(0, 0)]);
 
-        let half = structure_from_mask(&mask_from_ascii("#.\n#."), &params(2, (0, 0))).unwrap();
+        let half = structure_from_mask(&mask("#.\n#."), &params(2, (0, 0))).unwrap();
         assert_eq!(offsets(&half), vec![(0, 0)]);
     }
 
     #[test]
     fn partial_edge_block_counts_only_pixels_inside_mask() {
-        let s = structure_from_mask(&mask_from_ascii("..#"), &params(2, (0, 0))).unwrap();
+        let s = structure_from_mask(&mask("..#"), &params(2, (0, 0))).unwrap();
         assert_eq!(offsets(&s), vec![(1, 0)]);
     }
 
     #[test]
     fn anchor_cell_is_derived_from_pixel_and_scale() {
-        let s = structure_from_mask(&mask_from_ascii("####\n####"), &params(2, (3, 1))).unwrap();
+        let s = structure_from_mask(&mask("####\n####"), &params(2, (3, 1))).unwrap();
         assert_eq!(offsets(&s), vec![(-1, 0), (0, 0)]);
     }
 
     #[test]
     fn invalid_parameters_give_clear_errors() {
-        let m = mask_from_ascii("#.\n..");
+        let m = mask("#.\n..");
         assert!(matches!(
             structure_from_mask(&m, &params(0, (0, 0))),
             Err(ImportError::InvalidScale)
@@ -237,11 +274,11 @@ mod tests {
     #[test]
     fn empty_mask_and_mask_empty_after_downsampling_are_rejected() {
         assert!(matches!(
-            structure_from_mask(&mask_from_ascii("..\n.."), &params(1, (0, 0))),
+            structure_from_mask(&mask("..\n.."), &params(1, (0, 0))),
             Err(ImportError::EmptyMask)
         ));
         assert!(matches!(
-            structure_from_mask(&mask_from_ascii("#...\n...."), &params(4, (0, 0))),
+            structure_from_mask(&mask("#...\n...."), &params(4, (0, 0))),
             Err(ImportError::EmptyMask)
         ));
     }
@@ -251,8 +288,8 @@ mod tests {
         let img = rgb_from_gray(&[255, 0, 255], 3, 1);
         let settings = ImportSettings::default();
         let whole = preview_mask(&img, None, &settings).unwrap();
-        assert_eq!(mask_to_ascii(&whole), ".#.");
-        assert_eq!(whole.transform().offset_x, 0);
+        assert_eq!(whole.to_ascii(), ".#.");
+        assert_eq!(whole.transform().offset_x(), 0);
 
         let sel = ImageSelection {
             x: 1,
@@ -261,8 +298,8 @@ mod tests {
             height: 1,
         };
         let part = preview_mask(&img, Some(sel), &settings).unwrap();
-        assert_eq!(mask_to_ascii(&part), "#.");
-        assert_eq!(part.transform().offset_x, 1);
+        assert_eq!(part.to_ascii(), "#.");
+        assert_eq!(part.transform().offset_x(), 1);
     }
 
     #[test]
@@ -284,22 +321,24 @@ mod tests {
     fn uniform_image_gives_empty_mask_error_when_creating_structure() {
         let img = rgb_from_gray(&[200; 9], 3, 3);
         let mask = preview_mask(&img, None, &ImportSettings::default()).unwrap();
-        assert!(matches!(
-            structure_from_mask(&mask, &params(1, (0, 0))),
-            Err(ImportError::EmptyMask)
-        ));
+        let err = structure_from_mask(&mask, &params(1, (0, 0))).unwrap_err();
+        assert!(matches!(err, ImportError::EmptyMask));
+        assert!(err.to_string().contains("nie znalazła"));
     }
 
     #[test]
-    fn invalid_file_gives_readable_error() {
+    fn invalid_and_missing_files_give_readable_errors() {
         let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("notatki.png");
-        std::fs::write(&path, "to nie jest obraz").unwrap();
+        let path = dir.path().join("notes.png");
+        std::fs::write(&path, "not an image").unwrap();
         let err = load_image(&path).unwrap_err();
-        assert!(matches!(
-            err,
-            ImportError::Load(ImageImportError::Decode(_))
-        ));
-        assert!(err.to_string().contains("PNG"));
+        assert!(matches!(err, ImportError::NotAnImage(_)));
+        assert!(
+            err.to_string()
+                .starts_with("Plik nie jest poprawnym obrazem PNG")
+        );
+
+        let missing = load_image(&dir.path().join("missing.png")).unwrap_err();
+        assert!(matches!(missing, ImportError::FileRead(_)));
     }
 }

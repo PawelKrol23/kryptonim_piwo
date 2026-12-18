@@ -142,6 +142,18 @@ impl BinaryMask {
         })
     }
 
+    /// Constructor for algorithms that guarantee a valid buffer length and `0`/`1` values.
+    pub(crate) fn from_valid(width: u32, height: u32, values: Vec<u8>) -> Self {
+        debug_assert_eq!(values.len(), width as usize * height as usize);
+        debug_assert!(values.iter().all(|&v| v <= 1));
+        Self {
+            width,
+            height,
+            values,
+            transform: CoordinateTransform::IDENTITY,
+        }
+    }
+
     /// Creates an all-background (`0`) mask of size `width x height`.
     pub fn zeros(width: u32, height: u32) -> Result<Self, AnalysisError> {
         let len = checked_cell_count(width, height)?;

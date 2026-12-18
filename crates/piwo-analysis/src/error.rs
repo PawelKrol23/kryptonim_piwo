@@ -21,6 +21,10 @@ pub enum AnalysisError {
     #[error("binary mask values must be 0 or 1, got {value}")]
     InvalidMaskValue { value: u8 },
 
+    /// Image crop rectangle extends outside the source image.
+    #[error("crop rectangle exceeds image bounds {width}x{height}")]
+    CropOutOfBounds { width: u32, height: u32 },
+
     /// Requested `(x, y)` lies outside `0 <= x < width` and `0 <= y < height`.
     #[error("coordinates ({x}, {y}) are outside mask bounds {width}x{height}")]
     OutOfBounds {

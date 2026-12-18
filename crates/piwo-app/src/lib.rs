@@ -1,5 +1,6 @@
-//! Application use cases: `LevelMap` lifecycle, `LevelMap` to `BinaryMask` conversion,
-//! headless analysis execution, background analysis worker, and `MapLibrary`.
+//! Application use cases: `LevelMap` lifecycle and editing, image import into a `Structure`,
+//! `LevelMap` to `BinaryMask` conversion, headless analysis execution, background analysis
+//! worker, and `MapLibrary`.
 //!
 //! Serves as the single entry point for `piwo-gui` and `piwo-cli`.
 
@@ -7,6 +8,7 @@
 
 mod analysis;
 mod error;
+mod import;
 mod labels;
 mod mask_conversion;
 mod preprocessing;
@@ -18,6 +20,10 @@ pub use analysis::{
     run_headless_file_analysis, run_headless_mask_analysis, run_mask_analysis_with,
 };
 pub use error::AppError;
+pub use import::{
+    ImageSelection, ImportError, ImportSettings, StructureParams, load_image, preview_mask,
+    structure_from_mask,
+};
 pub use labels::{layer_kind_label, object_type_label, terrain_type_label, tool_label};
 pub use mask_conversion::{
     MaskConversionSource, convert_level_map_to_mask, format_binary_mask_preview,
@@ -27,16 +33,18 @@ pub use piwo_analysis::{
     AnalysisError, AnalysisPipeline, AnalysisResult, AnalysisSettings, BinaryMask,
     BoundaryConvention, CLOCKWISE_NEIGHBOR_OFFSETS, CellChange, CoordinateTransform,
     CrossingNumber, CrossingNumberClassifier, Descriptor, FeaturePoint, FeaturePointCategory,
-    FeaturePointClassifier, GuoHallThinning, LocalClassification, MAX_FILTER_RADIUS,
-    MIN_FILTER_RADIUS, MaskFilter, MaskFilterKind, MaskFilterPreprocessor, MaskPolarity,
-    MaskPreprocessor, NoOpPreprocessor, PassThroughThinning, PreprocessingComparison, Skeleton,
-    ThinningMethod, check_cancelled, clockwise_neighbors, compute_crossing_number,
-    count_connected_components_8, count_enclosed_holes_4, inspect_skeleton_point, mask_from_ascii,
+    FeaturePointClassifier, Foreground, GuoHallThinning, ImagePreprocessingSettings,
+    LocalClassification, MAX_FILTER_RADIUS, MIN_FILTER_RADIUS, MaskFilter, MaskFilterKind,
+    MaskFilterPreprocessor, MaskPolarity, MaskPreprocessor, NoOpPreprocessor, PassThroughThinning,
+    PreprocessingComparison, RgbImage, SegmentationSettings, Skeleton, ThinningMethod, Threshold,
+    check_cancelled, clockwise_neighbors, compute_crossing_number, count_connected_components_8,
+    count_enclosed_holes_4, inspect_skeleton_point, mask_from_ascii,
 };
 pub use piwo_domain::{
     Cell, DEFAULT_MAP_NAME, DEFAULT_OBJECT_LAYER_NAME, DEFAULT_TERRAIN_LAYER_NAME, Dimensions,
     GameplayObject, Grid, Layer, LayerId, LayerKind, LevelMap, MAX_DIMENSION, MapChanged,
-    ObjectType, PlacedElement, Selection, TerrainElement, TerrainType, Tool,
+    ObjectType, PlacedElement, Position, Selection, Structure, StructureElement, TerrainElement,
+    TerrainType, Tool,
 };
 pub use preprocessing::{
     PreprocessingExample, compare_ascii_mask_preprocessing, compare_file_mask_preprocessing,
