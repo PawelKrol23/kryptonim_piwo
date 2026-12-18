@@ -51,4 +51,4 @@ pub use preprocessing::{
     compare_mask_preprocessing, describe_mask_filter, describe_preprocessing,
     format_preprocessing_comparison_text, mask_filter_kind_label, parse_mask_filter,
 };
-pub use session::EditorSession;
+pub use session::{EditorSession, FreeSpaceAnalysis};

@@ -2,6 +2,9 @@
 //! (`PIWO13`), editing with the Active Tool (`PIWO23`, `PIWO24`, `PIWO28`), mask source control
 //! (`PIWO17`), and mask `Preprocessing` settings (`PIWO05`).
 
+mod free_space;
+pub use free_space::FreeSpaceAnalysis;
+
 use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
 
@@ -31,6 +34,7 @@ pub struct EditorSession {
     preprocessing: Vec<MaskFilter>,
     preprocessing_comparison: Option<(Vec<MaskFilter>, PreprocessingComparison)>,
     last_analysis: Option<AnalysisResult>,
+    analyzed_source: Option<MaskConversionSource>,
     current_file: Option<PathBuf>,
 }
 
@@ -350,7 +354,8 @@ impl EditorSession {
         let (Some(map), Some(res)) = (&self.current_map, &self.last_analysis) else {
             return false;
         };
-        res.source_id == map.id().to_string()
+        self.analyzed_source.as_ref() == Some(&self.mask_source)
+            && res.source_id == map.id().to_string()
             && res.source_version == map.version()
             && res.settings.polarity == self.mask_source.polarity
             && res.settings.preprocessing_steps == self.preprocessing
@@ -405,6 +410,7 @@ impl EditorSession {
             &self.preprocessing,
             &cancel,
         )?;
+        self.analyzed_source = Some(self.mask_source.clone());
         self.last_analysis = Some(result);
         Ok(self
             .last_analysis

@@ -280,6 +280,7 @@ impl ImportPanel {
 }
 
 struct PiwoApp {
+    free_space: Option<piwo_app::FreeSpaceAnalysis>,
     session: EditorSession,
     new_doc_dialog: NewDocumentDialog,
     selection_form: MaskSelectionForm,
@@ -294,6 +295,7 @@ struct PiwoApp {
 impl Default for PiwoApp {
     fn default() -> Self {
         Self {
+            free_space: None,
             session: EditorSession::new(),
             new_doc_dialog: NewDocumentDialog::default(),
             selection_form: MaskSelectionForm::default(),
@@ -340,6 +342,7 @@ impl PiwoApp {
     }
 
     fn trigger_occupied_terrain_analysis(&mut self) {
+        self.free_space = None;
         match self.session.run_occupied_terrain_analysis() {
             Ok(res) => {
                 self.status_message = Some(format!(
@@ -542,6 +545,7 @@ impl PiwoApp {
         let mut clear_selection = false;
         let mut run_terrain = false;
         let mut run_current = false;
+        let mut run_free = false;
 
         egui::Panel::left("document_sidebar")
             .resizable(true)
@@ -698,6 +702,11 @@ impl PiwoApp {
                         if ui.button("Analizuj zajętość terenu").clicked() {
                             run_terrain = true;
                         }
+                        if ui.button("Analizuj wolną przestrzeń").on_hover_text(
+                            "Zachowuje korytarze dochodzące do brzegu zaznaczenia. Poza nim przyjmuje zera."
+                        ).clicked() {
+                            run_free = true;
+                        }
                         if ui.button("Analizuj bieżącą maskę").clicked() {
                             run_current = true;
                         }
@@ -740,7 +749,23 @@ impl PiwoApp {
 
         if run_terrain {
             self.trigger_occupied_terrain_analysis();
+        } else if run_free
+            || (run_current && self.session.mask_source().polarity == MaskPolarity::FreeSpace)
+        {
+            let ctx = ui.ctx().clone();
+            self.free_space = None;
+            match self
+                .session
+                .start_free_space_analysis(move || ctx.request_repaint())
+            {
+                Ok(job) => {
+                    self.free_space = Some(job);
+                    self.status_message = Some("Analizowanie wolnej przestrzeni…".into());
+                }
+                Err(message) => self.status_message = Some(message),
+            }
         } else if run_current {
+            self.free_space = None;
             self.trigger_current_source_analysis();
         }
     }
@@ -1106,6 +1131,18 @@ impl PiwoApp {
 impl eframe::App for PiwoApp {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
+        if let Some(job) = &self.free_space
+            && let Some(outcome) = self.session.poll_free_space_analysis(job)
+        {
+            self.free_space = None;
+            self.status_message = Some(match outcome {
+                Ok(()) => {
+                    self.show_analysis_panel = true;
+                    "Zakończono analizę wolnej przestrzeni.".into()
+                }
+                Err(message) => message,
+            });
+        }
         self.render_top_bar(ui);
         self.render_side_panel(ui);
         self.refresh_preprocessing_comparison();
