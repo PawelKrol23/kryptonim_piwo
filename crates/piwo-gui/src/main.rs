@@ -1,17 +1,28 @@
 //! GUI binary (`eframe`/`egui`). Delegates all logic to `piwo-app` and renders state.
+//!
+//! Covers editing with the Active Tool on the active `Layer` (`PIWO23`, `PIWO24`, `PIWO28`),
+//! image import into a `Structure` with a mask preview (`PIWO01`), and mask analysis.
 
 #![forbid(unsafe_code)]
+
+use std::path::PathBuf;
 
 use eframe::egui;
 use piwo_app::{
     AnalysisResult, BinaryMask, CellChange, DEFAULT_MAP_NAME, EditorSession, FeaturePointCategory,
-    LayerId, LayerKind, LevelMap, MAX_DIMENSION, MAX_FILTER_RADIUS, MIN_FILTER_RADIUS, MaskFilter,
-    MaskFilterKind, MaskPolarity, PlacedElement, PreprocessingComparison, PreprocessingExample,
-    Selection, describe_preprocessing, format_mask_zero_one_matrix, mask_filter_kind_label,
+    Foreground, ImageSelection, ImportSettings, LayerId, LayerKind, LevelMap, MAX_DIMENSION,
+    MAX_FILTER_RADIUS, MIN_FILTER_RADIUS, MaskFilter, MaskFilterKind, MaskPolarity, ObjectType,
+    PlacedElement, PreprocessingComparison, PreprocessingExample, RgbImage, Selection, Structure,
+    StructureParams, TerrainType, Threshold, Tool, describe_preprocessing,
+    format_mask_zero_one_matrix, layer_kind_label, mask_filter_kind_label, object_type_label,
+    terrain_type_label, tool_label,
 };
 
 /// Maximum cell count rendered as full text `0`/`1` digits at once before cropping text preview.
 const MAX_FULL_TEXT_PREVIEW_CELLS: usize = 4096;
+
+/// Longer side of the import mask preview, in points.
+const IMPORT_PREVIEW_SIZE: f32 = 280.0;
 
 fn main() -> anyhow::Result<()> {
     let native_options = eframe::NativeOptions::default();
@@ -133,6 +144,140 @@ impl Default for OverlayVisibility {
     }
 }
 
+/// Outcome of the last import step shown in the import window.
+enum ImportFeedback {
+    Info(String),
+    Error(String),
+}
+
+/// GUI state of the image import window (`PIWO01`).
+struct ImportPanel {
+    open: bool,
+    path: Option<PathBuf>,
+    image: Option<RgbImage>,
+    use_selection: bool,
+    selection: ImageSelection,
+    median_filter: bool,
+    otsu: bool,
+    fixed_threshold: u8,
+    dark_foreground: bool,
+    scale: u32,
+    anchor: (u32, u32),
+    preview: Option<(BinaryMask, egui::TextureHandle)>,
+    structure: Option<Structure>,
+    feedback: Option<ImportFeedback>,
+}
+
+impl Default for ImportPanel {
+    fn default() -> Self {
+        Self {
+            open: false,
+            path: None,
+            image: None,
+            use_selection: false,
+            selection: ImageSelection {
+                x: 0,
+                y: 0,
+                width: 1,
+                height: 1,
+            },
+            median_filter: false,
+            otsu: true,
+            fixed_threshold: 128,
+            dark_foreground: true,
+            scale: 1,
+            anchor: (0, 0),
+            preview: None,
+            structure: None,
+            feedback: None,
+        }
+    }
+}
+
+impl ImportPanel {
+    fn settings(&self) -> ImportSettings {
+        let mut settings = ImportSettings::default();
+        settings.preprocessing.median_filter = self.median_filter;
+        settings.segmentation.threshold = if self.otsu {
+            Threshold::Otsu
+        } else {
+            Threshold::Fixed(self.fixed_threshold)
+        };
+        settings.segmentation.foreground = if self.dark_foreground {
+            Foreground::Dark
+        } else {
+            Foreground::Light
+        };
+        settings
+    }
+
+    /// Replaces the source image and resets results computed for the previous one.
+    fn set_image(&mut self, path: Option<PathBuf>, image: RgbImage) {
+        self.selection = ImageSelection {
+            x: 0,
+            y: 0,
+            width: image.width(),
+            height: image.height(),
+        };
+        self.image = Some(image);
+        self.path = path;
+        self.preview = None;
+        self.structure = None;
+        self.feedback = None;
+    }
+
+    /// Segments the image (or the selected fragment) and uploads the mask preview texture.
+    fn refresh_preview(&mut self, ctx: &egui::Context) {
+        let Some(image) = &self.image else {
+            return;
+        };
+        let selection = self.use_selection.then_some(self.selection);
+        match piwo_app::preview_mask(image, selection, &self.settings()) {
+            Ok(mask) => {
+                let pixels: Vec<u8> = mask.values().iter().map(|&v| v * 255).collect();
+                let color_image = egui::ColorImage::from_gray(
+                    [mask.width() as usize, mask.height() as usize],
+                    &pixels,
+                );
+                let texture =
+                    ctx.load_texture("import-mask", color_image, egui::TextureOptions::NEAREST);
+                self.preview = Some((mask, texture));
+                self.structure = None;
+                self.feedback = None;
+            }
+            Err(err) => {
+                self.preview = None;
+                self.feedback = Some(ImportFeedback::Error(err.to_string()));
+            }
+        }
+    }
+
+    /// Creates a `Structure` from the previewed mask with the explicit scale and anchor.
+    fn create_structure(&mut self) {
+        let Some((mask, _)) = &self.preview else {
+            return;
+        };
+        let params = StructureParams {
+            scale: self.scale,
+            anchor: self.anchor,
+            terrain_type: TerrainType::ALL[0],
+        };
+        match piwo_app::structure_from_mask(mask, &params) {
+            Ok(structure) => {
+                self.feedback = Some(ImportFeedback::Info(format!(
+                    "Utworzono strukturę z {} elementów.",
+                    structure.elements().len()
+                )));
+                self.structure = Some(structure);
+            }
+            Err(err) => {
+                self.structure = None;
+                self.feedback = Some(ImportFeedback::Error(err.to_string()));
+            }
+        }
+    }
+}
+
 struct PiwoApp {
     session: EditorSession,
     new_doc_dialog: NewDocumentDialog,
@@ -141,6 +286,7 @@ struct PiwoApp {
     preprocessing_error: Option<String>,
     show_analysis_panel: bool,
     overlays: OverlayVisibility,
+    import: ImportPanel,
     status_message: Option<String>,
 }
 
@@ -154,6 +300,7 @@ impl Default for PiwoApp {
             preprocessing_error: None,
             show_analysis_panel: true,
             overlays: OverlayVisibility::default(),
+            import: ImportPanel::default(),
             status_message: None,
         }
     }
@@ -223,6 +370,15 @@ impl PiwoApp {
         }
     }
 
+    /// Applies the Active Tool to a clicked cell; an invalid edit only shows a message.
+    fn apply_tool_at(&mut self, x: i64, y: i64) {
+        match self.session.apply_active_tool(x, y) {
+            Ok(Some(_)) => self.status_message = None,
+            Ok(None) => {}
+            Err(err) => self.status_message = Some(err.to_string()),
+        }
+    }
+
     fn render_top_bar(&mut self, ui: &mut egui::Ui) {
         let mut run_terrain = false;
         let mut requested_example = None;
@@ -237,6 +393,9 @@ impl PiwoApp {
                         ui.close();
                     }
                 });
+                if ui.button("Import obrazu…").clicked() {
+                    self.import.open = true;
+                }
 
                 if self.session.current_map().is_some() {
                     ui.separator();
@@ -251,12 +410,13 @@ impl PiwoApp {
                 if let Some(map) = self.session.current_map() {
                     let dims = map.dimensions();
                     ui.label(format!(
-                        "Mapa: {} | Wymiary: {} × {} | Wersja: v{} | Aktywna warstwa: {}",
+                        "Mapa: {} | Wymiary: {} × {} | Wersja: v{} | Aktywna warstwa: {} | Narzędzie: {}",
                         map.name(),
                         dims.width(),
                         dims.height(),
                         map.version(),
                         map.active_layer().name(),
+                        tool_label(self.session.active_tool()),
                     ));
                 } else {
                     ui.weak("Brak otwartego dokumentu");
@@ -282,6 +442,8 @@ impl PiwoApp {
         }
 
         let mut layer_toggles: Vec<(LayerId, bool)> = Vec::new();
+        let mut requested_tool = None;
+        let mut requested_active_layer = None;
         let mut requested_polarity = self.session.mask_source().polarity;
         let mut apply_selection = false;
         let mut clear_selection = false;
@@ -318,6 +480,32 @@ impl PiwoApp {
                                     ui.label(format!("v{}", map.version()));
                                     ui.end_row();
                                 });
+
+                            ui.separator();
+                            ui.heading("Edycja");
+                            let active_tool = self.session.active_tool();
+                            requested_tool = render_tool_palette(ui, active_tool);
+                            ui.add_space(4.0);
+                            ui.label("Aktywna warstwa:");
+                            for layer in map.layers() {
+                                let label = format!(
+                                    "{} (warstwa {})",
+                                    layer.name(),
+                                    layer_kind_label(layer.kind())
+                                );
+                                if ui
+                                    .radio(map.active_layer_id() == layer.id(), label)
+                                    .clicked()
+                                {
+                                    requested_active_layer = Some(layer.id());
+                                }
+                            }
+                            if !tool_fits_layer(active_tool, map.active_layer().kind()) {
+                                ui.colored_label(
+                                    egui::Color32::from_rgb(230, 175, 70),
+                                    "To narzędzie nie działa na aktywnej warstwie – wybierz warstwę odpowiedniego rodzaju.",
+                                );
+                            }
 
                             ui.separator();
                             ui.heading("Źródło Binary Mask");
@@ -427,6 +615,15 @@ impl PiwoApp {
                         );
                     });
             });
+
+        if let Some(tool) = requested_tool {
+            self.session.set_active_tool(tool);
+        }
+        if let Some(layer_id) = requested_active_layer
+            && let Err(err) = self.session.set_active_layer(layer_id)
+        {
+            self.status_message = Some(err.to_string());
+        }
 
         if requested_polarity != self.session.mask_source().polarity {
             self.session.set_mask_polarity(requested_polarity);
@@ -542,6 +739,7 @@ impl PiwoApp {
 
     fn render_central_canvas(&mut self, ui: &mut egui::Ui) {
         let mut requested_example = None;
+        let mut clicked_cell = None;
         egui::CentralPanel::default().show(ui, |ui| {
             if let Some(map) = self.session.current_map() {
                 let active_selection = self.session.mask_source().selection;
@@ -551,7 +749,7 @@ impl PiwoApp {
                     None
                 };
                 let preprocessing_changes = self.session.preprocessing_comparison();
-                render_level_map_grid(
+                clicked_cell = render_level_map_grid(
                     ui,
                     map,
                     active_selection,
@@ -580,6 +778,132 @@ impl PiwoApp {
 
         if let Some(example) = requested_example {
             self.open_preprocessing_example(example);
+        }
+        if let Some((x, y)) = clicked_cell {
+            self.apply_tool_at(x, y);
+        }
+    }
+
+    fn render_import_window(&mut self, ctx: &egui::Context) {
+        let mut open = self.import.open;
+        egui::Window::new("Import obrazu do struktury")
+            .open(&mut open)
+            .resizable(true)
+            .default_width(340.0)
+            .show(ctx, |ui| {
+                egui::ScrollArea::vertical()
+                    .id_salt("import_window_scroll")
+                    .show(ui, |ui| self.render_import_controls(ui));
+            });
+        self.import.open = open;
+    }
+
+    fn render_import_controls(&mut self, ui: &mut egui::Ui) {
+        ui.horizontal(|ui| {
+            if ui.button("Wybierz obraz…").clicked() {
+                self.pick_image();
+            }
+            match &self.import.path {
+                Some(path) => ui.label(path.display().to_string()),
+                None => ui.weak("nie wybrano pliku"),
+            };
+        });
+
+        if let Some((width, height)) = self
+            .import
+            .image
+            .as_ref()
+            .map(|img| (img.width(), img.height()))
+        {
+            ui.label(format!("Obraz: {width} × {height} px"));
+
+            ui.checkbox(&mut self.import.use_selection, "Tylko zaznaczony fragment");
+            if self.import.use_selection {
+                let s = &mut self.import.selection;
+                ui.horizontal(|ui| {
+                    ui.label("x");
+                    ui.add(egui::DragValue::new(&mut s.x));
+                    ui.label("y");
+                    ui.add(egui::DragValue::new(&mut s.y));
+                    ui.label("szer.");
+                    ui.add(egui::DragValue::new(&mut s.width));
+                    ui.label("wys.");
+                    ui.add(egui::DragValue::new(&mut s.height));
+                });
+            }
+            ui.checkbox(&mut self.import.median_filter, "Filtr medianowy 3×3");
+            ui.checkbox(&mut self.import.otsu, "Próg Otsu");
+            if !self.import.otsu {
+                ui.add(egui::DragValue::new(&mut self.import.fixed_threshold).prefix("próg: "));
+            }
+            ui.radio_value(
+                &mut self.import.dark_foreground,
+                true,
+                "Obiekt ciemny na jasnym tle",
+            );
+            ui.radio_value(
+                &mut self.import.dark_foreground,
+                false,
+                "Obiekt jasny na ciemnym tle",
+            );
+
+            if ui.button("Podgląd maski").clicked() {
+                self.import.refresh_preview(ui.ctx());
+            }
+        }
+
+        if let Some((mask, texture)) = &self.import.preview {
+            let scale = (IMPORT_PREVIEW_SIZE / mask.width() as f32)
+                .min(IMPORT_PREVIEW_SIZE / mask.height() as f32);
+            let size = egui::vec2(mask.width() as f32 * scale, mask.height() as f32 * scale);
+            ui.image(egui::load::SizedTexture::new(texture.id(), size));
+            ui.label(format!(
+                "Maska {} × {}, pikseli obiektu: {}",
+                mask.width(),
+                mask.height(),
+                mask.foreground_count()
+            ));
+
+            ui.horizontal(|ui| {
+                ui.label("piksele na komórkę");
+                ui.add(egui::DragValue::new(&mut self.import.scale).range(1..=256));
+                ui.label("kotwica x");
+                ui.add(egui::DragValue::new(&mut self.import.anchor.0));
+                ui.label("y");
+                ui.add(egui::DragValue::new(&mut self.import.anchor.1));
+            });
+            if ui.button("Potwierdź i utwórz strukturę").clicked() {
+                self.import.create_structure();
+            }
+        }
+
+        match &self.import.feedback {
+            Some(ImportFeedback::Info(msg)) => {
+                ui.colored_label(egui::Color32::from_rgb(90, 200, 120), msg);
+            }
+            Some(ImportFeedback::Error(msg)) => {
+                ui.colored_label(egui::Color32::from_rgb(220, 70, 70), msg);
+            }
+            None => {}
+        }
+        if let Some(structure) = &self.import.structure {
+            ui.weak(format!(
+                "Gotowa struktura: {} elementów (wstawianie do mapy: PIWO16).",
+                structure.elements().len()
+            ));
+        }
+    }
+
+    fn pick_image(&mut self) {
+        let Some(path) = rfd::FileDialog::new()
+            .add_filter("Obraz", &["png", "jpg", "jpeg"])
+            .pick_file()
+        else {
+            return;
+        };
+        match piwo_app::load_image(&path) {
+            Ok(image) => self.import.set_image(Some(path), image),
+            Err(err) => self.import.feedback = Some(ImportFeedback::Error(err.to_string())),
         }
     }
 
@@ -688,6 +1012,7 @@ impl eframe::App for PiwoApp {
         self.render_right_analysis_panel(ui);
         self.render_central_canvas(ui);
         self.render_new_document_dialog(&ctx);
+        self.render_import_window(&ctx);
     }
 }
 
@@ -987,6 +1312,73 @@ fn render_binary_mask_details(ui: &mut egui::Ui, mask: &BinaryMask, polarity: Ma
     }
 }
 
+/// Renders the Active Tool choice grouped by element kind; returns a newly selected `Tool`.
+fn render_tool_palette(ui: &mut egui::Ui, active_tool: Tool) -> Option<Tool> {
+    let mut requested = None;
+    ui.label(format!("Aktywne narzędzie: {}", tool_label(active_tool)));
+    ui.label("Pędzel terenu:");
+    ui.horizontal_wrapped(|ui| {
+        for terrain_type in TerrainType::ALL {
+            let tool = Tool::TerrainBrush(terrain_type);
+            if ui
+                .selectable_label(active_tool == tool, terrain_type_label(terrain_type))
+                .clicked()
+            {
+                requested = Some(tool);
+            }
+        }
+    });
+    ui.label("Pędzel obiektów:");
+    ui.horizontal_wrapped(|ui| {
+        for object_type in ObjectType::ALL {
+            let tool = Tool::ObjectBrush(object_type);
+            if ui
+                .selectable_label(active_tool == tool, object_type_label(object_type))
+                .clicked()
+            {
+                requested = Some(tool);
+            }
+        }
+    });
+    if ui
+        .selectable_label(active_tool == Tool::Eraser, "Gumka")
+        .clicked()
+    {
+        requested = Some(Tool::Eraser);
+    }
+    requested
+}
+
+/// Whether `tool` places or removes elements on a `Layer` of `kind`.
+const fn tool_fits_layer(tool: Tool, kind: LayerKind) -> bool {
+    match tool {
+        Tool::TerrainBrush(_) => matches!(kind, LayerKind::Terrain),
+        Tool::ObjectBrush(_) => matches!(kind, LayerKind::GameplayObject),
+        Tool::Eraser => true,
+    }
+}
+
+/// Fill colour of a `TerrainElement`; identifiers outside the catalogue use a neutral green.
+const fn terrain_color(terrain_type: Option<TerrainType>) -> egui::Color32 {
+    match terrain_type {
+        Some(TerrainType::Rock) => egui::Color32::from_rgb(130, 130, 140),
+        Some(TerrainType::Soil) => egui::Color32::from_rgb(140, 100, 60),
+        None => egui::Color32::from_rgb(95, 130, 85),
+    }
+}
+
+/// Marker colour of a `GameplayObject`.
+const fn object_color(object_type: ObjectType) -> egui::Color32 {
+    match object_type {
+        ObjectType::Start => egui::Color32::from_rgb(60, 200, 90),
+        ObjectType::Exit => egui::Color32::from_rgb(220, 70, 70),
+        ObjectType::Key => egui::Color32::from_rgb(230, 200, 50),
+        ObjectType::Enemy => egui::Color32::from_rgb(170, 90, 220),
+    }
+}
+
+/// Draws the `LevelMap` with overlays and returns the cell under a click or drag, in signed
+/// document coordinates (it may lie outside `Dimensions` when dragging past the edge).
 fn render_level_map_grid(
     ui: &mut egui::Ui,
     map: &LevelMap,
@@ -994,7 +1386,7 @@ fn render_level_map_grid(
     analysis: Option<&AnalysisResult>,
     preprocessing: Option<&PreprocessingComparison>,
     overlays: OverlayVisibility,
-) {
+) -> Option<(i64, i64)> {
     let dims = map.dimensions();
     let width_f = dims.width() as f32;
     let height_f = dims.height() as f32;
@@ -1010,37 +1402,41 @@ fn render_level_map_grid(
         .id_salt("level_map_canvas_scroll")
         .auto_shrink([false, false])
         .show(ui, |ui| {
-            let (response, painter) = ui.allocate_painter(grid_pixel_size, egui::Sense::hover());
+            let (response, painter) =
+                ui.allocate_painter(grid_pixel_size, egui::Sense::click_and_drag());
             let rect = response.rect;
 
             // Grid background
             painter.rect_filled(rect, 0.0, egui::Color32::from_rgb(30, 34, 40));
 
-            // Draw occupied cells on visible layers when cell size allows distinct blocks
+            // Draw occupied cells on visible layers when cell size allows distinct blocks;
+            // gameplay objects are drawn as discs over the terrain.
             if cell_px >= 2.0 {
                 for layer in map.layers() {
                     if !layer.is_visible() {
                         continue;
                     }
-                    let cells = layer.grid().cells();
-                    let w = dims.width() as usize;
-                    for (idx, cell) in cells.iter().enumerate() {
-                        let Some(element) = cell.element() else {
-                            continue;
-                        };
-                        let x = (idx % w) as f32;
-                        let y = (idx / w) as f32;
+                    for (x, y, element) in layer.elements() {
                         let cell_rect = egui::Rect::from_min_size(
-                            rect.min + egui::vec2(x * cell_px, y * cell_px),
+                            rect.min + egui::vec2(x as f32 * cell_px, y as f32 * cell_px),
                             egui::vec2(cell_px, cell_px),
                         );
-                        let fill = match element {
-                            PlacedElement::Terrain(_) => egui::Color32::from_rgb(95, 130, 85),
-                            PlacedElement::GameplayObject(_) => {
-                                egui::Color32::from_rgb(220, 175, 65)
+                        match element {
+                            PlacedElement::Terrain(terrain) => {
+                                painter.rect_filled(
+                                    cell_rect,
+                                    0.0,
+                                    terrain_color(terrain.terrain_type()),
+                                );
                             }
-                        };
-                        painter.rect_filled(cell_rect, 0.0, fill);
+                            PlacedElement::GameplayObject(object) => {
+                                painter.circle_filled(
+                                    cell_rect.center(),
+                                    cell_px * 0.35,
+                                    object_color(object.object_type),
+                                );
+                            }
+                        }
                     }
                 }
             }
@@ -1203,6 +1599,19 @@ fn render_level_map_grid(
                 );
             }
 
+            // Cell under a click or drag, passed to the Active Tool
+            let edited_cell = if response.clicked() || response.dragged() {
+                response.interact_pointer_pos().map(|pointer| {
+                    let rel = pointer - rect.min;
+                    (
+                        (rel.x / cell_px).floor() as i64,
+                        (rel.y / cell_px).floor() as i64,
+                    )
+                })
+            } else {
+                None
+            };
+
             // Hovered cell coordinate readout
             if let Some(pointer_pos) = response.hover_pos()
                 && rect.contains(pointer_pos)
@@ -1212,7 +1621,10 @@ fn render_level_map_grid(
                 let cy = ((rel.y / cell_px).floor() as u32).min(dims.height() - 1);
                 response.on_hover_text(format!("Komórka ({cx}, {cy})"));
             }
-        });
+
+            edited_cell
+        })
+        .inner
 }
 
 #[cfg(test)]
@@ -1220,6 +1632,69 @@ mod tests {
     use piwo_app::TerrainElement;
 
     use super::*;
+
+    #[test]
+    fn clicks_apply_active_tool_and_report_invalid_edits() {
+        let mut app = PiwoApp::new();
+        app.session.create_new_map(6, 4).unwrap();
+
+        app.session
+            .set_active_tool(Tool::TerrainBrush(TerrainType::Soil));
+        app.apply_tool_at(2, 1);
+        let map = app.session.current_map().unwrap();
+        assert_eq!(map.version(), 1);
+        assert!(map.is_terrain_occupied(2, 1));
+        assert!(app.status_message.is_none());
+
+        app.apply_tool_at(-1, 1);
+        assert_eq!(app.session.current_map().unwrap().version(), 1);
+        assert!(
+            app.status_message
+                .as_deref()
+                .is_some_and(|msg| msg.contains("poza wymiarami"))
+        );
+
+        app.session
+            .set_active_tool(Tool::ObjectBrush(ObjectType::Start));
+        app.apply_tool_at(0, 0);
+        assert!(
+            app.status_message
+                .as_deref()
+                .is_some_and(|msg| msg.contains("terenu"))
+        );
+        assert!(!tool_fits_layer(
+            app.session.active_tool(),
+            app.session.current_map().unwrap().active_layer().kind()
+        ));
+    }
+
+    #[test]
+    fn import_panel_previews_mask_and_creates_structure() {
+        let mut panel = ImportPanel::default();
+        // Dark 2x2 block in the top-left corner of a light 4x4 image.
+        let pixels: Vec<u8> = (0..16)
+            .flat_map(|i| {
+                let v = if i % 4 < 2 && i / 4 < 2 { 0 } else { 255 };
+                [v, v, v]
+            })
+            .collect();
+        panel.set_image(None, RgbImage::new(4, 4, pixels).unwrap());
+        assert_eq!(panel.selection.width, 4);
+
+        panel.refresh_preview(&egui::Context::default());
+        let (mask, _) = panel.preview.as_ref().unwrap();
+        assert_eq!(mask.foreground_count(), 4);
+
+        panel.scale = 2;
+        panel.create_structure();
+        assert_eq!(panel.structure.as_ref().unwrap().elements().len(), 1);
+        assert!(matches!(panel.feedback, Some(ImportFeedback::Info(_))));
+
+        panel.anchor = (9, 0);
+        panel.create_structure();
+        assert!(panel.structure.is_none());
+        assert!(matches!(panel.feedback, Some(ImportFeedback::Error(_))));
+    }
 
     #[test]
     fn dialog_submission_creates_document_and_preserves_work_on_invalid_input() {
