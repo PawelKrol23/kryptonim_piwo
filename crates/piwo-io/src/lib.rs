@@ -5,6 +5,7 @@
 
 mod image_import;
 mod level_map_file;
+mod map_library_index;
 
 use std::path::{Path, PathBuf};
 
@@ -15,6 +16,9 @@ pub use image_import::{ImageImportError, decode_image, read_image};
 pub use level_map_file::{
     LEVEL_MAP_FORMAT_VERSION, LevelMapFileError, MalformedKind, level_map_from_json,
     level_map_to_json, load_level_map, save_level_map,
+};
+pub use map_library_index::{
+    MAP_LIBRARY_FORMAT_VERSION, MapLibraryEntry, MapLibraryIndex, MapLibraryIndexError,
 };
 
 /// I/O and serialization errors returned by `piwo-io`.

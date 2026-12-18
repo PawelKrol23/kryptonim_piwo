@@ -2,7 +2,7 @@
 
 use piwo_analysis::AnalysisError;
 use piwo_domain::{DomainError, LayerKind, ObjectType};
-use piwo_io::{IoError, LevelMapFileError, MalformedKind};
+use piwo_io::{IoError, LevelMapFileError, MalformedKind, MapLibraryIndexError};
 use thiserror::Error;
 
 use crate::labels::{layer_kind_label, object_type_label};
@@ -127,6 +127,39 @@ pub enum AppError {
     /// Underlying file or serialization error.
     #[error("Błąd operacji wejścia/wyjścia: {0}")]
     Io(#[from] IoError),
+
+    /// The `MapLibrary` index could not be read.
+    #[error("Nie udało się wczytać biblioteki map „{path}”: {reason}")]
+    MapLibraryRead { path: String, reason: String },
+
+    /// The `MapLibrary` index could not be written.
+    #[error("Nie udało się zapisać biblioteki map „{path}”: {reason}")]
+    MapLibraryWrite { path: String, reason: String },
+
+    /// The `MapLibrary` index file is damaged or has an unsupported version.
+    #[error("Plik biblioteki map jest uszkodzony: {reason}")]
+    CorruptMapLibrary { reason: String },
+}
+
+impl From<MapLibraryIndexError> for AppError {
+    fn from(err: MapLibraryIndexError) -> Self {
+        match err {
+            MapLibraryIndexError::Read { path, source } => Self::MapLibraryRead {
+                path: path.display().to_string(),
+                reason: source.to_string(),
+            },
+            MapLibraryIndexError::Write { path, source } => Self::MapLibraryWrite {
+                path: path.display().to_string(),
+                reason: source.to_string(),
+            },
+            MapLibraryIndexError::Corrupt(reason) => Self::CorruptMapLibrary { reason },
+            MapLibraryIndexError::UnsupportedVersion { found, supported } => {
+                Self::CorruptMapLibrary {
+                    reason: format!("nieobsługiwana wersja {found} (obsługiwana: {supported})"),
+                }
+            }
+        }
+    }
 }
 
 impl PartialEq for AppError {
