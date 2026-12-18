@@ -259,7 +259,10 @@ impl LevelMap {
             self.check_marker_write(layer_id, x, y, object.object_type)?;
         }
 
+        // Preserve an explicitly supplied variant when copying a stored element.
+        let explicit = matches!(&element,Some(PlacedElement::Terrain(t)) if t.variant!=0);
         self.layers[index].set_element(x, y, element)?;
+        self.layers[index].update_terrain_variants(x, y, explicit);
         Ok(self.bump_version())
     }
 
@@ -288,10 +291,12 @@ impl LevelMap {
     ) -> Result<Option<MapChanged>, DomainError> {
         let index = self.checked_layer(layer_id, LayerKind::Terrain, x, y)?;
         let element = PlacedElement::Terrain(TerrainElement::of(terrain_type));
-        if self.layers[index].element_at(x, y) == Some(&element) {
+        if matches!(self.layers[index].element_at(x,y),Some(PlacedElement::Terrain(t)) if t.terrain_type()==Some(terrain_type))
+        {
             return Ok(None);
         }
         self.layers[index].set_element(x, y, Some(element))?;
+        self.layers[index].update_terrain_variants(x, y, false);
         Ok(Some(self.bump_version()))
     }
 
@@ -311,6 +316,7 @@ impl LevelMap {
             return Ok(None);
         }
         self.layers[index].set_element(x, y, None)?;
+        self.layers[index].update_terrain_variants(x, y, false);
         Ok(Some(self.bump_version()))
     }
 

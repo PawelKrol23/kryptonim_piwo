@@ -1,5 +1,7 @@
 //! Logical `Layer` grouping `PlacedElement` instances within a `LevelMap`.
 
+mod terrain_variants;
+
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 

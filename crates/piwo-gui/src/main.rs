@@ -6,6 +6,8 @@
 
 #![forbid(unsafe_code)]
 
+mod terrain_variants;
+
 use std::path::{Path, PathBuf};
 
 use eframe::egui;
@@ -1559,6 +1561,7 @@ fn render_level_map_grid(
                                     0.0,
                                     terrain_color(terrain.terrain_type()),
                                 );
+                                terrain_variants::draw(&painter, cell_rect, terrain);
                             }
                             PlacedElement::GameplayObject(object) => {
                                 painter.circle_filled(
