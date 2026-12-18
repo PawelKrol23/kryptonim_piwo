@@ -1,11 +1,12 @@
 //! GUI binary (`eframe`/`egui`). Delegates all logic to `piwo-app` and renders state.
 //!
 //! Covers editing with the Active Tool on the active `Layer` (`PIWO23`, `PIWO24`, `PIWO28`),
-//! image import into a `Structure` with a mask preview (`PIWO01`), and mask analysis.
+//! saving and opening `LevelMap` files (`PIWO13`), image import into a `Structure` with a mask
+//! preview (`PIWO01`), and mask analysis.
 
 #![forbid(unsafe_code)]
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use eframe::egui;
 use piwo_app::{
@@ -379,13 +380,92 @@ impl PiwoApp {
         }
     }
 
+    /// Opens the `LevelMap` file at `path`; on error the current document stays unchanged.
+    fn open_map_from(&mut self, path: &Path) {
+        match self.session.open_map_file(path) {
+            Ok(_) => {
+                if let Some(map) = self.session.current_map() {
+                    self.selection_form.reset_for_map(map);
+                    self.status_message = Some(format!(
+                        "Wczytano „{}” z pliku {}.",
+                        map.name(),
+                        path.display()
+                    ));
+                }
+            }
+            Err(err) => {
+                let kept = if self.session.current_map().is_some() {
+                    " Bieżący dokument nie został zmieniony."
+                } else {
+                    ""
+                };
+                self.status_message = Some(format!("{err}{kept}"));
+            }
+        }
+    }
+
+    /// Saves the open `LevelMap` to `path` and reports the outcome in the status bar.
+    fn save_map_to(&mut self, path: &Path) {
+        self.status_message = Some(match self.session.save_current_map(path) {
+            Ok(()) => format!("Zapisano mapę do pliku {}.", path.display()),
+            Err(err) => err.to_string(),
+        });
+    }
+
+    fn open_map_with_dialog(&mut self) {
+        if let Some(path) = map_file_dialog(self.session.current_file()).pick_file() {
+            self.open_map_from(&path);
+        }
+    }
+
+    /// Saves to the document file; asks for a path when there is none or `save_as` is set.
+    fn save_map_with_dialog(&mut self, save_as: bool) {
+        let known = self
+            .session
+            .current_file()
+            .filter(|_| !save_as)
+            .map(Path::to_path_buf);
+        let path = match known {
+            Some(path) => path,
+            None => {
+                let file_name = self.session.current_map().map_or_else(
+                    || default_map_file_name(DEFAULT_MAP_NAME),
+                    |map| default_map_file_name(map.name()),
+                );
+                let Some(path) = map_file_dialog(self.session.current_file())
+                    .set_file_name(file_name)
+                    .save_file()
+                else {
+                    return;
+                };
+                path
+            }
+        };
+        self.save_map_to(&path);
+    }
+
     fn render_top_bar(&mut self, ui: &mut egui::Ui) {
         let mut run_terrain = false;
         let mut requested_example = None;
+        let mut open_requested = false;
+        let mut save_requested = None;
         egui::Panel::top("top_toolbar").show(ui, |ui| {
             ui.horizontal(|ui| {
                 if ui.button("Nowa mapa…").clicked() {
                     self.new_doc_dialog.open_fresh();
+                }
+                if ui.button("Otwórz…").clicked() {
+                    open_requested = true;
+                }
+                let has_map = self.session.current_map().is_some();
+                if ui.add_enabled(has_map, egui::Button::new("Zapisz")).clicked() {
+                    save_requested = Some(false);
+                }
+                if ui
+                    .add_enabled(has_map, egui::Button::new("Zapisz jako…"))
+                    .clicked()
+                {
+                    save_requested = Some(true);
                 }
                 ui.menu_button("Przykłady Preprocessing", |ui| {
                     requested_example = example_buttons(ui);
@@ -409,9 +489,18 @@ impl PiwoApp {
 
                 if let Some(map) = self.session.current_map() {
                     let dims = map.dimensions();
+                    let file = self
+                        .session
+                        .current_file()
+                        .and_then(Path::file_name)
+                        .map_or_else(
+                            || "niezapisany".to_owned(),
+                            |name| name.to_string_lossy().into_owned(),
+                        );
                     ui.label(format!(
-                        "Mapa: {} | Wymiary: {} × {} | Wersja: v{} | Aktywna warstwa: {} | Narzędzie: {}",
+                        "Mapa: {} | Plik: {} | Wymiary: {} × {} | Wersja: v{} | Aktywna warstwa: {} | Narzędzie: {}",
                         map.name(),
+                        file,
                         dims.width(),
                         dims.height(),
                         map.version(),
@@ -433,6 +522,10 @@ impl PiwoApp {
             self.open_preprocessing_example(example);
         } else if run_terrain {
             self.trigger_occupied_terrain_analysis();
+        } else if open_requested {
+            self.open_map_with_dialog();
+        } else if let Some(save_as) = save_requested {
+            self.save_map_with_dialog(save_as);
         }
     }
 
@@ -739,6 +832,7 @@ impl PiwoApp {
 
     fn render_central_canvas(&mut self, ui: &mut egui::Ui) {
         let mut requested_example = None;
+        let mut open_requested = false;
         let mut clicked_cell = None;
         egui::CentralPanel::default().show(ui, |ui| {
             if let Some(map) = self.session.current_map() {
@@ -769,6 +863,9 @@ impl PiwoApp {
                     if ui.button("Nowa mapa…").clicked() {
                         self.new_doc_dialog.open_fresh();
                     }
+                    if ui.button("Otwórz zapisaną mapę…").clicked() {
+                        open_requested = true;
+                    }
                     ui.add_space(16.0);
                     ui.label("albo otwórz przykład do porównania Preprocessing:");
                     requested_example = example_buttons(ui);
@@ -778,6 +875,9 @@ impl PiwoApp {
 
         if let Some(example) = requested_example {
             self.open_preprocessing_example(example);
+        }
+        if open_requested {
+            self.open_map_with_dialog();
         }
         if let Some((x, y)) = clicked_cell {
             self.apply_tool_at(x, y);
@@ -1013,6 +1113,37 @@ impl eframe::App for PiwoApp {
         self.render_central_canvas(ui);
         self.render_new_document_dialog(&ctx);
         self.render_import_window(&ctx);
+    }
+}
+
+/// File dialog for `LevelMap` JSON files, starting in the folder of the document file.
+fn map_file_dialog(current_file: Option<&Path>) -> rfd::FileDialog {
+    let dialog = rfd::FileDialog::new().add_filter("Level Map (JSON)", &["json"]);
+    match current_file.and_then(Path::parent) {
+        Some(folder) => dialog.set_directory(folder),
+        None => dialog,
+    }
+}
+
+/// Suggested file name for a map: its name with characters not allowed in file names
+/// replaced by `_`, plus `.json`.
+fn default_map_file_name(map_name: &str) -> String {
+    let stem: String = map_name
+        .trim()
+        .chars()
+        .map(|ch| {
+            if ch.is_control() || matches!(ch, '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|')
+            {
+                '_'
+            } else {
+                ch
+            }
+        })
+        .collect();
+    if stem.is_empty() {
+        "mapa.json".to_owned()
+    } else {
+        format!("{stem}.json")
     }
 }
 
@@ -1666,6 +1797,60 @@ mod tests {
             app.session.active_tool(),
             app.session.current_map().unwrap().active_layer().kind()
         ));
+    }
+
+    #[test]
+    fn saves_and_opens_map_file_from_gui_controller() {
+        let path =
+            std::env::temp_dir().join(format!("piwo-gui-save-open-{}.json", std::process::id()));
+        let mut app = PiwoApp::new();
+        app.session.create_new_map(5, 3).unwrap();
+        app.apply_tool_at(1, 1);
+        app.save_map_to(&path);
+        assert!(
+            app.status_message
+                .as_deref()
+                .is_some_and(|msg| msg.starts_with("Zapisano mapę"))
+        );
+
+        let mut reopened = PiwoApp::new();
+        reopened.open_map_from(&path);
+        let _ = std::fs::remove_file(&path);
+        assert_eq!(
+            reopened.session.current_map(),
+            app.session.current_map(),
+            "{:?}",
+            reopened.status_message
+        );
+        assert!(
+            reopened
+                .status_message
+                .as_deref()
+                .is_some_and(|msg| msg.starts_with("Wczytano"))
+        );
+    }
+
+    #[test]
+    fn failed_open_keeps_document_and_says_so() {
+        let mut app = PiwoApp::new();
+        app.session.create_new_map(4, 4).unwrap();
+        app.apply_tool_at(0, 0);
+        let before = app.session.current_map().unwrap().clone();
+
+        app.open_map_from(&std::env::temp_dir().join("piwo-gui-brak-pliku.json"));
+        assert_eq!(app.session.current_map(), Some(&before));
+        assert!(
+            app.status_message
+                .as_deref()
+                .is_some_and(|msg| msg.ends_with("Bieżący dokument nie został zmieniony."))
+        );
+    }
+
+    #[test]
+    fn default_file_name_replaces_characters_not_allowed_in_file_names() {
+        assert_eq!(default_map_file_name("Jaskinia 1"), "Jaskinia 1.json");
+        assert_eq!(default_map_file_name("a/b:c?"), "a_b_c_.json");
+        assert_eq!(default_map_file_name("  "), "mapa.json");
     }
 
     #[test]

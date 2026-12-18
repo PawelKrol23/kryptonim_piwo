@@ -4,6 +4,7 @@
 #![forbid(unsafe_code)]
 
 mod image_import;
+mod level_map_file;
 
 use std::path::{Path, PathBuf};
 
@@ -11,6 +12,10 @@ use piwo_analysis::{AnalysisError, AnalysisResult, BinaryMask, mask_from_ascii};
 use thiserror::Error;
 
 pub use image_import::{ImageImportError, decode_image, read_image};
+pub use level_map_file::{
+    LEVEL_MAP_FORMAT_VERSION, LevelMapFileError, MalformedKind, level_map_from_json,
+    level_map_to_json, load_level_map, save_level_map,
+};
 
 /// I/O and serialization errors returned by `piwo-io`.
 #[derive(Debug, Error)]

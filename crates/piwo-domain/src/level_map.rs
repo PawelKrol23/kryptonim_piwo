@@ -7,7 +7,7 @@ use crate::catalog::{ObjectType, TerrainType};
 use crate::dimensions::Dimensions;
 use crate::element::{GameplayObject, PlacedElement, TerrainElement};
 use crate::error::DomainError;
-use crate::layer::{Layer, LayerId, LayerKind};
+use crate::layer::{Layer, LayerContent, LayerId, LayerKind};
 
 /// Default name assigned to a newly created `LevelMap`.
 pub const DEFAULT_MAP_NAME: &str = "Nowa mapa";
@@ -23,6 +23,19 @@ pub const DEFAULT_OBJECT_LAYER_NAME: &str = "Obiekty 1";
 pub struct MapChanged {
     pub map_id: Uuid,
     pub version: u64,
+}
+
+/// Stored content of a whole `LevelMap`, e.g. read from a file, rebuilt with
+/// [`LevelMap::restore`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LevelMapContent {
+    pub id: Uuid,
+    pub name: String,
+    pub dimensions: Dimensions,
+    pub version: u64,
+    pub active_layer_id: LayerId,
+    /// Layers in stacking order, as returned by [`LevelMap::layers`].
+    pub layers: Vec<LayerContent>,
 }
 
 /// Aggregate root describing a 2D grid level document: `Dimensions`, ordered `Layer`
@@ -78,6 +91,45 @@ impl LevelMap {
 
         let mut map = Self::new(dimensions);
         map.name = name;
+        Ok(map)
+    }
+
+    /// Rebuilds a `LevelMap` from stored content, keeping its identifier, name, `version`,
+    /// layers and active layer.
+    ///
+    /// The whole content is validated before the map is returned: a non-empty name, at least
+    /// one `Layer`, unique `LayerId`s, an existing active layer, elements inside `Dimensions`
+    /// and on a `Layer` of the matching kind, at most one element per `Cell`, and at most one
+    /// `Start`, `Exit` and `Key` on distinct cells (contract 10). A marker standing on terrain
+    /// is accepted, because a later terrain edit may legally produce it (contract 10).
+    pub fn restore(content: LevelMapContent) -> Result<Self, DomainError> {
+        if content.name.trim().is_empty() {
+            return Err(DomainError::EmptyName);
+        }
+        if content.layers.is_empty() {
+            return Err(DomainError::NoLayers);
+        }
+
+        let mut layers: Vec<Layer> = Vec::with_capacity(content.layers.len());
+        for layer_content in content.layers {
+            if layers.iter().any(|layer| layer.id() == layer_content.id) {
+                return Err(DomainError::DuplicateLayerId(layer_content.id));
+            }
+            layers.push(Layer::restore(layer_content, content.dimensions)?);
+        }
+
+        let map = Self {
+            id: content.id,
+            name: content.name,
+            dimensions: content.dimensions,
+            layers,
+            active_layer_id: content.active_layer_id,
+            version: content.version,
+        };
+        if map.layer(map.active_layer_id).is_none() {
+            return Err(DomainError::LayerNotFound(map.active_layer_id));
+        }
+        map.check_restored_markers()?;
         Ok(map)
     }
 
@@ -383,6 +435,30 @@ impl LevelMap {
             Some(_) => Err(DomainError::DuplicateMarker(object_type)),
             None => self.check_marker_target(x, y),
         }
+    }
+
+    /// Contract 10 for restored content: each marker appears at most once and no two markers
+    /// share a `Cell`.
+    fn check_restored_markers(&self) -> Result<(), DomainError> {
+        let mut seen: Vec<(ObjectType, u32, u32)> = Vec::new();
+        for layer in &self.layers {
+            for (x, y, element) in layer.elements() {
+                let object_type = match element {
+                    PlacedElement::GameplayObject(object) if object.object_type.is_marker() => {
+                        object.object_type
+                    }
+                    PlacedElement::GameplayObject(_) | PlacedElement::Terrain(_) => continue,
+                };
+                if seen.iter().any(|(seen_type, ..)| *seen_type == object_type) {
+                    return Err(DomainError::DuplicateMarker(object_type));
+                }
+                if seen.iter().any(|(_, sx, sy)| (*sx, *sy) == (x, y)) {
+                    return Err(DomainError::CellOccupied { x, y });
+                }
+                seen.push((object_type, x, y));
+            }
+        }
+        Ok(())
     }
 
     fn layer_index(&self, layer_id: LayerId) -> Result<usize, DomainError> {
@@ -854,6 +930,197 @@ mod tests {
         }
         m.place_terrain(t, 3, 3, TerrainType::Rock).unwrap();
         assert!(m.is_terrain_occupied(3, 3));
+    }
+
+    // --- PIWO13: restoring stored content ---
+
+    fn content_of(map: &LevelMap) -> LevelMapContent {
+        LevelMapContent {
+            id: map.id(),
+            name: map.name().to_owned(),
+            dimensions: map.dimensions(),
+            version: map.version(),
+            active_layer_id: map.active_layer_id(),
+            layers: map
+                .layers()
+                .iter()
+                .map(|layer| LayerContent {
+                    id: layer.id(),
+                    name: layer.name().to_owned(),
+                    kind: layer.kind(),
+                    order: layer.order(),
+                    visible: layer.is_visible(),
+                    elements: layer
+                        .elements()
+                        .map(|(x, y, element)| (x, y, element.clone()))
+                        .collect(),
+                })
+                .collect(),
+        }
+    }
+
+    fn edited_map() -> LevelMap {
+        let mut m = map(6, 5);
+        let (t, o) = (terrain_layer(&m), object_layer(&m));
+        let (extra, _) = m.add_layer("Teren 2", LayerKind::Terrain).unwrap();
+        m.place_terrain(t, 0, 0, TerrainType::Rock).unwrap();
+        m.set_cell(
+            extra,
+            5,
+            4,
+            Some(PlacedElement::Terrain(TerrainElement {
+                terrain_type_id: "soil".to_owned(),
+                variant: 7,
+            })),
+        )
+        .unwrap();
+        m.place_object(o, 1, 1, ObjectType::Start).unwrap();
+        m.place_object(o, 4, 1, ObjectType::Exit).unwrap();
+        m.place_object(o, 2, 3, ObjectType::Key).unwrap();
+        m.place_object(o, 3, 3, ObjectType::Enemy).unwrap();
+        m.set_layer_visibility(extra, false).unwrap();
+        m.set_active_layer(o).unwrap();
+        m.rename("Jaskinia").unwrap();
+        m
+    }
+
+    #[test]
+    fn restore_rebuilds_an_identical_map() {
+        let original = edited_map();
+        let restored = LevelMap::restore(content_of(&original)).unwrap();
+        assert_eq!(restored, original);
+        assert_eq!(restored.marker(ObjectType::Key), Some((2, 3)));
+        assert!(!restored.layers()[2].is_visible());
+    }
+
+    #[test]
+    fn restore_keeps_dimensions_of_an_empty_map() {
+        let original = map(17, 3);
+        let restored = LevelMap::restore(content_of(&original)).unwrap();
+        assert_eq!(restored.dimensions(), original.dimensions());
+        assert!(restored.is_empty());
+    }
+
+    #[test]
+    fn restore_rejects_element_outside_dimensions() {
+        let mut content = content_of(&map(4, 4));
+        content.layers[0].elements.push((
+            4,
+            1,
+            PlacedElement::Terrain(TerrainElement::of(TerrainType::Rock)),
+        ));
+        assert_eq!(
+            LevelMap::restore(content),
+            Err(DomainError::OutOfBounds {
+                x: 4,
+                y: 1,
+                width: 4,
+                height: 4
+            })
+        );
+    }
+
+    #[test]
+    fn restore_rejects_element_on_layer_of_other_kind() {
+        let mut content = content_of(&map(4, 4));
+        content.layers[1].elements.push((
+            0,
+            0,
+            PlacedElement::Terrain(TerrainElement::of(TerrainType::Rock)),
+        ));
+        assert_eq!(
+            LevelMap::restore(content),
+            Err(DomainError::IncompatibleLayerKind {
+                expected: LayerKind::GameplayObject
+            })
+        );
+    }
+
+    #[test]
+    fn restore_rejects_cell_listed_twice() {
+        let mut content = content_of(&map(4, 4));
+        let rock = PlacedElement::Terrain(TerrainElement::of(TerrainType::Rock));
+        content.layers[0].elements.push((2, 2, rock.clone()));
+        content.layers[0].elements.push((2, 2, rock));
+        assert_eq!(
+            LevelMap::restore(content),
+            Err(DomainError::DuplicateCell { x: 2, y: 2 })
+        );
+    }
+
+    #[test]
+    fn restore_rejects_broken_layer_list() {
+        let base = content_of(&map(4, 4));
+
+        let mut no_layers = base.clone();
+        no_layers.layers.clear();
+        assert_eq!(LevelMap::restore(no_layers), Err(DomainError::NoLayers));
+
+        let mut duplicate_id = base.clone();
+        duplicate_id.layers[1].id = duplicate_id.layers[0].id;
+        assert_eq!(
+            LevelMap::restore(duplicate_id),
+            Err(DomainError::DuplicateLayerId(base.layers[0].id))
+        );
+
+        let mut missing_active = base.clone();
+        let unknown = LayerId::new();
+        missing_active.active_layer_id = unknown;
+        assert_eq!(
+            LevelMap::restore(missing_active),
+            Err(DomainError::LayerNotFound(unknown))
+        );
+
+        let mut blank_name = base.clone();
+        blank_name.name = " ".to_owned();
+        assert_eq!(LevelMap::restore(blank_name), Err(DomainError::EmptyName));
+
+        let mut blank_layer_name = base;
+        blank_layer_name.layers[0].name = String::new();
+        assert_eq!(
+            LevelMap::restore(blank_layer_name),
+            Err(DomainError::EmptyName)
+        );
+    }
+
+    #[test]
+    fn restore_enforces_contract_10_on_markers() {
+        let start = PlacedElement::GameplayObject(GameplayObject::new(ObjectType::Start));
+        let exit = PlacedElement::GameplayObject(GameplayObject::new(ObjectType::Exit));
+        let mut base = content_of(&map(4, 4));
+        base.layers.push(LayerContent {
+            id: LayerId::new(),
+            name: "Obiekty 2".to_owned(),
+            kind: LayerKind::GameplayObject,
+            order: 2,
+            visible: true,
+            elements: Vec::new(),
+        });
+
+        let mut two_starts = base.clone();
+        two_starts.layers[1].elements.push((0, 0, start.clone()));
+        two_starts.layers[2].elements.push((3, 3, start.clone()));
+        assert_eq!(
+            LevelMap::restore(two_starts),
+            Err(DomainError::DuplicateMarker(ObjectType::Start))
+        );
+
+        let mut shared_cell = base;
+        shared_cell.layers[1].elements.push((1, 2, start));
+        shared_cell.layers[2].elements.push((1, 2, exit));
+        assert_eq!(
+            LevelMap::restore(shared_cell),
+            Err(DomainError::CellOccupied { x: 1, y: 2 })
+        );
+    }
+
+    #[test]
+    fn restore_accepts_marker_later_covered_by_terrain() {
+        let mut m = map(4, 4);
+        let (t, o) = (terrain_layer(&m), object_layer(&m));
+        m.place_object(o, 1, 1, ObjectType::Exit).unwrap();
+        m.place_terrain(t, 1, 1, TerrainType::Rock).unwrap();
+        assert_eq!(LevelMap::restore(content_of(&m)), Ok(m));
     }
 
     #[test]
