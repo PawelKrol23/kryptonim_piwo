@@ -44,6 +44,9 @@ pub fn tool_label(tool: Tool) -> String {
             format!("Pędzel obiektów: {}", object_type_label(object_type))
         }
         Tool::Eraser => "Gumka".to_owned(),
+        Tool::FloodFill(terrain_type) => {
+            format!("Wypełnianie: {}", terrain_type_label(terrain_type))
+        }
     }
 }
 
@@ -71,5 +74,9 @@ mod tests {
             "Pędzel obiektów: Klucz"
         );
         assert_eq!(tool_label(Tool::Eraser), "Gumka");
+        assert_eq!(
+            tool_label(Tool::FloodFill(TerrainType::Rock)),
+            "Wypełnianie: skała"
+        );
     }
 }
