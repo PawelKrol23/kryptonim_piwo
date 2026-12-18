@@ -50,7 +50,9 @@ impl Layer {
         CONNECTIONS[usize::from(self.terrain_variant(x, y))]
     }
 
-    pub(crate) fn terrain_variant(&self, x: u32, y: u32) -> u16 {
+    /// Four-bit neighbour mask for a terrain element at this position.
+    #[must_use]
+    pub fn terrain_variant(&self, x: u32, y: u32) -> u16 {
         neighbors(x, y)
             .filter(|&(_, nx, ny)| self.element_at(nx, ny).is_some())
             .fold(0, |mask, (bit, _, _)| mask | bit)

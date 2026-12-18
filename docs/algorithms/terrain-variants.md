@@ -17,6 +17,8 @@ Edycja przelicza maksymalnie pięć pól w ramach jednej zmiany wersji. Odczyt p
 
 Crossing Number klasyfikuje punkt szkieletu według ośmiu sąsiadów. Orientację grafiki wyznacza wyłącznie powyższa tabela na podstawie zajętości terenu przed ścienianiem.
 
+Opcja „Pokaż szczegóły wariantu” jest domyślnie wyłączona i działa niezależnie od linii. Po najechaniu na teren pokazuje materiał, numer wariantu, rodzaj połączenia, kierunki i obliczenie dla najwyższej widocznej warstwy z terenem w danym polu.
+
 ## Pokaz
 
 W sekcji „Edycja” zaznacz „Pokaż połączenia terenu”. Domyślnie linie i punkty są ukryte. Przełącznik zmienia tylko widok, a warianty są aktualizowane przy każdej edycji.

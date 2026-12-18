@@ -13,6 +13,8 @@ mod labels;
 mod mask_conversion;
 mod preprocessing;
 mod session;
+mod terrain_variants;
+pub use terrain_variants::terrain_variant_details;
 
 pub use analysis::{
     BuiltinThinning, HeadlessAnalysisOptions, analyze_level_map, analyze_occupied_terrain,
