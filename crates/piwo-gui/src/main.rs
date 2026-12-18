@@ -279,7 +279,10 @@ impl ImportPanel {
     }
 }
 
+mod free_space;
+
 struct PiwoApp {
+    free_space: Option<piwo_app::FreeSpaceAnalysis>,
     session: EditorSession,
     new_doc_dialog: NewDocumentDialog,
     selection_form: MaskSelectionForm,
@@ -294,6 +297,7 @@ struct PiwoApp {
 impl Default for PiwoApp {
     fn default() -> Self {
         Self {
+            free_space: None,
             session: EditorSession::new(),
             new_doc_dialog: NewDocumentDialog::default(),
             selection_form: MaskSelectionForm::default(),
@@ -542,6 +546,7 @@ impl PiwoApp {
         let mut clear_selection = false;
         let mut run_terrain = false;
         let mut run_current = false;
+        let mut run_free = false;
 
         egui::Panel::left("document_sidebar")
             .resizable(true)
@@ -698,6 +703,14 @@ impl PiwoApp {
                         if ui.button("Analizuj zajętość terenu").clicked() {
                             run_terrain = true;
                         }
+                        if ui.button("Analizuj wolną przestrzeń").on_hover_text(
+                            "Wybiera wolną przestrzeń i analizuje ją z bieżącym zaznaczeniem, warstwami i filtrami."
+                        ).clicked() {
+                            run_free = true;
+                        }
+                        if self.free_space.as_ref().is_some_and(|job| !job.is_cancelled()) {
+                            ui.label("Analizowanie wolnej przestrzeni…");
+                        }
                         if ui.button("Analizuj bieżącą maskę").clicked() {
                             run_current = true;
                         }
@@ -740,6 +753,10 @@ impl PiwoApp {
 
         if run_terrain {
             self.trigger_occupied_terrain_analysis();
+        } else if run_free
+            || (run_current && self.session.mask_source().polarity == MaskPolarity::FreeSpace)
+        {
+            self.start_free_space(ui.ctx().clone());
         } else if run_current {
             self.trigger_current_source_analysis();
         }
@@ -1106,6 +1123,7 @@ impl PiwoApp {
 impl eframe::App for PiwoApp {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
+        self.poll_free_space();
         self.render_top_bar(ui);
         self.render_side_panel(ui);
         self.refresh_preprocessing_comparison();
