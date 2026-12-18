@@ -1,0 +1,85 @@
+{
+  "format_version": 1,
+  "id": "4f9c2d1e-8a7b-4c3d-9e2f-1a2b3c4d5e6f",
+  "name": "Przykładowa jaskinia",
+  "version": 9,
+  "dimensions": {
+    "width": 5,
+    "height": 4
+  },
+  "active_layer_id": "00000000-0000-4000-8000-000000000002",
+  "layers": [
+    {
+      "id": "00000000-0000-4000-8000-000000000001",
+      "name": "Teren 1",
+      "kind": "terrain",
+      "order": 0,
+      "visible": true,
+      "elements": [
+        {
+          "category": "terrain",
+          "x": 0,
+          "y": 0,
+          "terrain_type": "rock",
+          "variant": 0
+        },
+        {
+          "category": "terrain",
+          "x": 1,
+          "y": 0,
+          "terrain_type": "rock",
+          "variant": 2
+        }
+      ]
+    },
+    {
+      "id": "00000000-0000-4000-8000-000000000002",
+      "name": "Obiekty 1",
+      "kind": "gameplay_object",
+      "order": 1,
+      "visible": true,
+      "elements": [
+        {
+          "category": "gameplay_object",
+          "x": 4,
+          "y": 0,
+          "object_type": "exit"
+        },
+        {
+          "category": "gameplay_object",
+          "x": 3,
+          "y": 1,
+          "object_type": "enemy"
+        },
+        {
+          "category": "gameplay_object",
+          "x": 1,
+          "y": 2,
+          "object_type": "start"
+        },
+        {
+          "category": "gameplay_object",
+          "x": 2,
+          "y": 3,
+          "object_type": "key"
+        }
+      ]
+    },
+    {
+      "id": "00000000-0000-4000-8000-000000000003",
+      "name": "Teren 2",
+      "kind": "terrain",
+      "order": 2,
+      "visible": false,
+      "elements": [
+        {
+          "category": "terrain",
+          "x": 4,
+          "y": 3,
+          "terrain_type": "soil",
+          "variant": 1
+        }
+      ]
+    }
+  ]
+}
