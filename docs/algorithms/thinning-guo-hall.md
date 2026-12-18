@@ -60,7 +60,7 @@ Algorytm działa iteracyjnie: w każdej iteracji wykonuje poditerację 1, a nast
 
 ## Przykłady analizy zajętości terenu (PIWO06)
 
-Wszystkie poniższe scenariusze posiadają automatyczne testy weryfikacyjne w `crates/piwo-analysis/src/thinning.rs` oraz `crates/piwo-app/tests/occupied_terrain_analysis_examples.rs`.
+Wszystkie poniższe scenariusze posiadają automatyczne testy weryfikacyjne w `crates/piwo-analysis/src/thinning.rs` oraz `crates/piwo-app/tests/occupied_terrain_analysis_examples.rs`. Zestaw wspólny dla wszystkich metod Thinning opisuje [testy-algorytmow.md](../testy-algorytmow.md).
 
 ### 1. Zakończenie (Endpoint)
 
@@ -82,3 +82,13 @@ Zamknięty prostokątny mur terenu o grubości 2 komórek otaczający puste pomi
 2. **Erozja obiektów przylegających wzdłuż brzegu przy `ZeroPadding`:** ponieważ obszar poza maską jest traktowany jak `0`, mur biegnący bezpośrednio wzdłuż krawędzi mapy widzi od zewnątrz tło `0` i jego oś środkowa odsuwa się od brzegu tak samo jak od wolnej przestrzeni wewnątrz mapy. Zakończenie `at_boundary = true` pojawia się na krawędzi tylko wtedy, gdy obiekt dochodzący do niej jest już cienki (1 piksel). W konsekwencji przycięcie grubej ściany regionem `Selection` nie daje punktu brzegowego, więc wyniku na krawędzi regionu nie należy interpretować jako dokładnego końca obiektu.
 3. **Pełne bloki bez wewnętrznego otworu tła:** lity filar terenu (np. `5 × 5` samych jedynek bez ani jednej wewnętrznej komórki `0`) nie posiada otworu topologicznego, dlatego ścienia się do krótkiego odcinka lub pojedynczego punktu, a nie do pętli.
 4. **Szkielet 8-spójny nie służy bezpośrednio do wyznaczania kroków 4-kierunkowych `Route`:** na skosach szkielet ma połączenia diagonalne (`NE`, `SE`, `SW`, `NW`); dla wyznaczania trasy `Start`–`Exit` wymagany jest osobny wariant 4-spójny `Anchored Thinning` (Kontrakt 11, `PIWO10`/`PIWO11`).
+5. **Blok `2 × 2` łączący cztery gałęzie:** gdy każdy z czterech pikseli bloku `2 × 2` łączy osobną gałąź, żaden z nich nie spełnia warunków usuwania i blok zostaje w szkielecie. Przykład (test `guo_hall_keeps_a_2x2_block_joining_four_branches` w `crates/piwo-analysis/tests/thinning_methods.rs`):
+
+   ```
+   #..#
+   .##.
+   ###.
+   ...#
+   ```
+
+   Każdy piksel bloku ma wtedy `CN = 2` (`PathPoint`), więc `Crossing Number` widzi tylko cztery punkty `Endpoint` i nie wskazuje miejsca, w którym spotykają się gałęzie (ograniczenie 1 w [crossing-number.md](crossing-number.md)).
