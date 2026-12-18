@@ -260,6 +260,7 @@ impl LevelMap {
         }
 
         self.layers[index].set_element(x, y, element)?;
+        self.layers[index].update_terrain_variants(x, y);
         Ok(self.bump_version())
     }
 
@@ -287,11 +288,14 @@ impl LevelMap {
         terrain_type: TerrainType,
     ) -> Result<Option<MapChanged>, DomainError> {
         let index = self.checked_layer(layer_id, LayerKind::Terrain, x, y)?;
-        let element = PlacedElement::Terrain(TerrainElement::of(terrain_type));
+        let mut terrain = TerrainElement::of(terrain_type);
+        terrain.variant = self.layers[index].terrain_variant(x, y);
+        let element = PlacedElement::Terrain(terrain);
         if self.layers[index].element_at(x, y) == Some(&element) {
             return Ok(None);
         }
         self.layers[index].set_element(x, y, Some(element))?;
+        self.layers[index].update_terrain_variants(x, y);
         Ok(Some(self.bump_version()))
     }
 
@@ -311,6 +315,7 @@ impl LevelMap {
             return Ok(None);
         }
         self.layers[index].set_element(x, y, None)?;
+        self.layers[index].update_terrain_variants(x, y);
         Ok(Some(self.bump_version()))
     }
 

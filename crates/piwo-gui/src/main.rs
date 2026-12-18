@@ -6,6 +6,8 @@
 
 #![forbid(unsafe_code)]
 
+mod terrain_variants;
+
 use std::path::{Path, PathBuf};
 
 use eframe::egui;
@@ -130,6 +132,8 @@ impl PreprocessingForm {
 
 #[derive(Debug, Clone, Copy)]
 struct OverlayVisibility {
+    show_terrain_connections: bool,
+    show_variant_details: bool,
     show_skeleton: bool,
     show_feature_points: bool,
     show_preprocessing_changes: bool,
@@ -138,6 +142,8 @@ struct OverlayVisibility {
 impl Default for OverlayVisibility {
     fn default() -> Self {
         Self {
+            show_terrain_connections: false,
+            show_variant_details: false,
             show_skeleton: true,
             show_feature_points: true,
             show_preprocessing_changes: true,
@@ -583,6 +589,14 @@ impl PiwoApp {
                             ui.heading("Edycja");
                             let active_tool = self.session.active_tool();
                             requested_tool = render_tool_palette(ui, active_tool);
+                            ui.checkbox(
+                                &mut self.overlays.show_terrain_connections,
+                                "Pokaż połączenia terenu",
+                            ).on_hover_text("Pokazuje linie i punkty na polach terenu bez zmiany mapy.");
+                            ui.checkbox(
+                                &mut self.overlays.show_variant_details,
+                                "Pokaż szczegóły wariantu",
+                            ).on_hover_text("Najedź na pole terenu, aby zobaczyć jego wariant i sposób obliczenia.");
                             ui.add_space(4.0);
                             ui.label("Aktywna warstwa:");
                             for layer in map.layers() {
@@ -1577,6 +1591,9 @@ fn render_level_map_grid(
                                     0.0,
                                     terrain_color(terrain.terrain_type()),
                                 );
+                                if overlays.show_terrain_connections {
+                                    terrain_variants::draw(&painter, cell_rect, layer, x, y);
+                                }
                             }
                             PlacedElement::GameplayObject(object) => {
                                 painter.circle_filled(
@@ -1768,7 +1785,14 @@ fn render_level_map_grid(
                 let rel = pointer_pos - rect.min;
                 let cx = ((rel.x / cell_px).floor() as u32).min(dims.width() - 1);
                 let cy = ((rel.y / cell_px).floor() as u32).min(dims.height() - 1);
-                response.on_hover_text(format!("Komórka ({cx}, {cy})"));
+                let mut tooltip = format!("Komórka ({cx}, {cy})");
+                if overlays.show_variant_details
+                    && let Some(details) = piwo_app::terrain_variant_details(map, cx, cy)
+                {
+                    tooltip.push('\n');
+                    tooltip.push_str(&details);
+                }
+                response.on_hover_text(tooltip);
             }
 
             edited_cell
