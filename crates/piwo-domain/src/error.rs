@@ -29,6 +29,18 @@ pub enum DomainError {
         height: u32,
     },
 
+    /// Stored `LevelMap` content has no `Layer`.
+    #[error("level map has no layers")]
+    NoLayers,
+
+    /// Two layers of stored `LevelMap` content share one `LayerId`.
+    #[error("layer id {0:?} is used by more than one layer")]
+    DuplicateLayerId(LayerId),
+
+    /// Stored `Layer` content lists two elements for the same `Cell`.
+    #[error("cell ({x}, {y}) is listed twice on one layer")]
+    DuplicateCell { x: u32, y: u32 },
+
     /// Referenced layer does not exist in the `LevelMap`.
     #[error("layer {0:?} not found in level map")]
     LayerNotFound(LayerId),

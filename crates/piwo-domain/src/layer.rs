@@ -39,6 +39,19 @@ pub enum LayerKind {
     GameplayObject,
 }
 
+/// Stored content of one `Layer`, used to rebuild a `LevelMap` with
+/// [`LevelMap::restore`](crate::LevelMap::restore).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LayerContent {
+    pub id: LayerId,
+    pub name: String,
+    pub kind: LayerKind,
+    pub order: u32,
+    pub visible: bool,
+    /// Occupied cells as `(x, y, element)`; every other cell is empty.
+    pub elements: Vec<(u32, u32, PlacedElement)>,
+}
+
 /// Logical group of `PlacedElement` instances in a `LevelMap` with identifier, order,
 /// visibility, and kind.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -72,6 +85,24 @@ impl Layer {
             visible: true,
             grid: Grid::empty(dimensions),
         })
+    }
+
+    /// Rebuilds a `Layer` from stored content after validating its name, element positions
+    /// inside `dimensions`, element categories and that no `Cell` is given twice.
+    pub(crate) fn restore(
+        content: LayerContent,
+        dimensions: Dimensions,
+    ) -> Result<Self, DomainError> {
+        let mut layer = Self::new_empty(content.name, content.kind, content.order, dimensions)?;
+        layer.id = content.id;
+        layer.visible = content.visible;
+        for (x, y, element) in content.elements {
+            if layer.grid.cell(x, y)?.element().is_some() {
+                return Err(DomainError::DuplicateCell { x, y });
+            }
+            layer.set_element(x, y, Some(element))?;
+        }
+        Ok(layer)
     }
 
     /// Unique identifier of the `Layer`.

@@ -26,11 +26,14 @@ pub use dimensions::{Dimensions, MAX_DIMENSION};
 pub use element::{GameplayObject, PlacedElement, TerrainElement};
 pub use error::DomainError;
 pub use grid::{Cell, Grid};
-pub use layer::{Layer, LayerId, LayerKind};
+pub use layer::{Layer, LayerContent, LayerId, LayerKind};
 pub use level_map::{
-    DEFAULT_MAP_NAME, DEFAULT_OBJECT_LAYER_NAME, DEFAULT_TERRAIN_LAYER_NAME, LevelMap, MapChanged,
+    DEFAULT_MAP_NAME, DEFAULT_OBJECT_LAYER_NAME, DEFAULT_TERRAIN_LAYER_NAME, LevelMap,
+    LevelMapContent, MapChanged,
 };
 pub use position::Position;
 pub use selection::Selection;
 pub use structure::{Structure, StructureElement};
 pub use tool::Tool;
+/// Identifier type of `LevelMap` and `MapChanged`, re-exported for crates that store it.
+pub use uuid::Uuid;
