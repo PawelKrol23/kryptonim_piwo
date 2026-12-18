@@ -132,7 +132,13 @@ fn run_with_stdin(args: &[&str], stdin: &[u8]) -> std::process::Output {
         .stderr(Stdio::piped())
         .spawn()
         .unwrap();
-    child.stdin.take().unwrap().write_all(stdin).unwrap();
+    // The CLI may reject its arguments and exit before reading stdin; the test then checks
+    // the exit status and stderr, so a broken pipe here is not a failure.
+    match child.stdin.take().unwrap().write_all(stdin) {
+        Ok(()) => {}
+        Err(err) if err.kind() == std::io::ErrorKind::BrokenPipe => {}
+        Err(err) => panic!("writing CLI stdin failed: {err}"),
+    }
     child.wait_with_output().unwrap()
 }
 
@@ -199,6 +205,21 @@ fn reports_clean_error_for_invalid_filter() {
     let output = run_with_stdin(
         &["preprocess", "--input", "-", "--filter", "median:9"],
         THIN_CONNECTION,
+    );
+    assert!(!output.status.success());
+    let stderr = String::from_utf8(output.stderr).unwrap();
+    assert!(stderr.contains("Promień filtra Preprocessing musi mieścić się w zakresie 1–3"));
+}
+
+/// Regression: the CLI rejects the filter and exits without reading stdin, so writing the
+/// mask may fail with a broken pipe. Input larger than a pipe buffer makes the race certain.
+#[test]
+fn reports_invalid_filter_without_reading_large_input() {
+    let row = ".".repeat(1023) + "\n";
+    let large_mask = row.repeat(1024);
+    let output = run_with_stdin(
+        &["preprocess", "--input", "-", "--filter", "median:9"],
+        large_mask.as_bytes(),
     );
     assert!(!output.status.success());
     let stderr = String::from_utf8(output.stderr).unwrap();
