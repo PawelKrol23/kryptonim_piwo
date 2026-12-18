@@ -11,6 +11,7 @@ mod terrain_variants;
 use std::path::{Path, PathBuf};
 
 mod layer_panel;
+mod map_library_window;
 
 use eframe::egui;
 use piwo_app::{
@@ -34,7 +35,7 @@ fn main() -> anyhow::Result<()> {
     eframe::run_native(
         "PIWO – Edytor Level Map",
         native_options,
-        Box::new(|_cc| Ok(Box::new(PiwoApp::new()))),
+        Box::new(|_cc| Ok(Box::new(PiwoApp::with_default_library()))),
     )
     .map_err(|err| anyhow::anyhow!("nie udało się uruchomić okna: {err}"))
 }
@@ -300,6 +301,9 @@ struct PiwoApp {
     overlays: OverlayVisibility,
     import: ImportPanel,
     status_message: Option<String>,
+    library: Option<piwo_app::MapLibrary>,
+    library_error: Option<String>,
+    library_window: map_library_window::LibraryWindow,
 }
 
 impl Default for PiwoApp {
@@ -315,6 +319,9 @@ impl Default for PiwoApp {
             overlays: OverlayVisibility::default(),
             import: ImportPanel::default(),
             status_message: None,
+            library: None,
+            library_error: None,
+            library_window: map_library_window::LibraryWindow::default(),
         }
     }
 }
@@ -322,6 +329,45 @@ impl Default for PiwoApp {
 impl PiwoApp {
     fn new() -> Self {
         Self::default()
+    }
+
+    /// Application with the Map Library stored in the user's data directory.
+    fn with_default_library() -> Self {
+        let mut app = Self::new();
+        match piwo_app::MapLibrary::default_index_path() {
+            Some(path) => app.load_library(&path),
+            None => {
+                app.library_error = Some(
+                    "Brak katalogu danych użytkownika: biblioteka map jest niedostępna.".to_owned(),
+                );
+            }
+        }
+        app
+    }
+
+    /// Loads the Map Library index from `path`; an error is shown in the library window.
+    fn load_library(&mut self, path: &Path) {
+        match piwo_app::MapLibrary::load(path) {
+            Ok(library) => {
+                self.library = Some(library);
+                self.library_error = None;
+            }
+            Err(err) => {
+                self.library = None;
+                self.library_error = Some(err.to_string());
+            }
+        }
+    }
+
+    fn handle_library_action(&mut self, action: map_library_window::LibraryAction) {
+        match action {
+            map_library_window::LibraryAction::Open(path) => self.open_map_from(&path),
+            map_library_window::LibraryAction::Remove(path) => {
+                if let Some(library) = &mut self.library {
+                    self.library_error = library.remove(&path).err().map(|err| err.to_string());
+                }
+            }
+        }
     }
 
     fn open_preprocessing_example(&mut self, example: PreprocessingExample) {
@@ -401,15 +447,23 @@ impl PiwoApp {
 
     /// Opens the `LevelMap` file at `path`; on error the current document stays unchanged.
     fn open_map_from(&mut self, path: &Path) {
-        match self.session.open_map_file(path) {
-            Ok(_) => {
+        let opened = match &mut self.library {
+            Some(library) => library
+                .open_map_now(&mut self.session, path)
+                .map(|open| open.index_error),
+            None => self.session.open_map_file(path).map(|_| None),
+        };
+        match opened {
+            Ok(index_error) => {
                 if let Some(map) = self.session.current_map() {
                     self.selection_form.reset_for_map(map);
-                    self.status_message = Some(format!(
-                        "Wczytano „{}” z pliku {}.",
-                        map.name(),
-                        path.display()
-                    ));
+                    let mut message =
+                        format!("Wczytano „{}” z pliku {}.", map.name(), path.display());
+                    if let Some(err) = index_error {
+                        message.push(' ');
+                        message.push_str(&err.to_string());
+                    }
+                    self.status_message = Some(message);
                 }
             }
             Err(err) => {
@@ -426,7 +480,17 @@ impl PiwoApp {
     /// Saves the open `LevelMap` to `path` and reports the outcome in the status bar.
     fn save_map_to(&mut self, path: &Path) {
         self.status_message = Some(match self.session.save_current_map(path) {
-            Ok(()) => format!("Zapisano mapę do pliku {}.", path.display()),
+            Ok(()) => {
+                let mut message = format!("Zapisano mapę do pliku {}.", path.display());
+                let name = self.session.current_map().map(|map| map.name().to_owned());
+                if let (Some(library), Some(name)) = (&mut self.library, name)
+                    && let Err(err) = library.record_saved(path, &name)
+                {
+                    message.push(' ');
+                    message.push_str(&err.to_string());
+                }
+                message
+            }
             Err(err) => err.to_string(),
         });
     }
@@ -494,6 +558,9 @@ impl PiwoApp {
                 });
                 if ui.button("Import obrazu…").clicked() {
                     self.import.open = true;
+                }
+                if ui.button("Biblioteka map…").clicked() {
+                    self.library_window.open = true;
                 }
 
                 if self.session.current_map().is_some() {
@@ -1147,6 +1214,15 @@ impl eframe::App for PiwoApp {
         self.render_central_canvas(ui);
         self.render_new_document_dialog(&ctx);
         self.render_import_window(&ctx);
+        if let Some(action) = map_library_window::show(
+            &ctx,
+            &mut self.library_window,
+            self.library.as_ref(),
+            self.library_error.as_deref(),
+            self.session.current_file(),
+        ) {
+            self.handle_library_action(action);
+        }
     }
 }
 
@@ -1872,6 +1948,67 @@ mod tests {
                 .as_deref()
                 .is_some_and(|msg| msg.starts_with("Wczytano"))
         );
+    }
+
+    #[test]
+    fn library_lists_saved_map_and_records_only_successful_opens() {
+        let dir = std::env::temp_dir().join(format!("piwo-gui-library-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let index = dir.join("map_library.json");
+        let map_file = dir.join("arena.json");
+        std::fs::create_dir_all(&dir).unwrap();
+
+        let mut app = PiwoApp::new();
+        app.load_library(&index);
+        app.session.create_new_map_named("Arena", 5, 3).unwrap();
+        app.save_map_to(&map_file);
+        let entry = app
+            .library
+            .as_ref()
+            .unwrap()
+            .entry(&map_file)
+            .unwrap()
+            .clone();
+        assert_eq!(entry.name, "Arena");
+        assert_eq!(entry.last_opened, None);
+
+        app.handle_library_action(map_library_window::LibraryAction::Open(map_file.clone()));
+        let opened = app
+            .library
+            .as_ref()
+            .unwrap()
+            .entry(&map_file)
+            .unwrap()
+            .last_opened;
+        assert!(opened.is_some(), "{:?}", app.status_message);
+
+        std::fs::write(&map_file, "{ broken").unwrap();
+        app.handle_library_action(map_library_window::LibraryAction::Open(map_file.clone()));
+        let after_failure = app
+            .library
+            .as_ref()
+            .unwrap()
+            .entry(&map_file)
+            .unwrap()
+            .last_opened;
+        assert_eq!(after_failure, opened);
+
+        let mut restarted = PiwoApp::new();
+        restarted.load_library(&index);
+        let persisted = restarted
+            .library
+            .as_ref()
+            .unwrap()
+            .entry(&map_file)
+            .unwrap()
+            .last_opened;
+        assert_eq!(persisted, opened);
+
+        restarted
+            .handle_library_action(map_library_window::LibraryAction::Remove(map_file.clone()));
+        assert!(restarted.library.as_ref().unwrap().entries().is_empty());
+        assert!(map_file.exists());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
