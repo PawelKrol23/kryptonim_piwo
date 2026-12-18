@@ -9,7 +9,7 @@ use std::sync::atomic::AtomicBool;
 use piwo_analysis::{
     AnalysisPipeline, AnalysisResult, BinaryMask, CrossingNumberClassifier, FeaturePointCategory,
     GuoHallThinning, MaskFilter, MaskFilterPreprocessor, MaskPolarity, PassThroughThinning,
-    mask_from_ascii,
+    SequentialThinning, ThinningMethod, mask_from_ascii,
 };
 use piwo_domain::{LayerId, LevelMap, Selection};
 use piwo_io::{read_ascii_mask_file, serialize_analysis_result_json};
@@ -26,15 +26,28 @@ pub enum BuiltinThinning {
     GuoHall,
     /// Identity adapter wrapping an already-thin 1px mask as a `Skeleton` (`PIWO21`).
     PassThrough,
+    /// Sequential simple-point thinning, the second compared method (`PIWO15`).
+    Sequential,
 }
 
 impl BuiltinThinning {
-    /// Parses a method name (`"guo-hall"` or `"pass-through"`).
+    /// Parses a method name (`"guo-hall"`, `"sequential"` or `"pass-through"`).
     pub fn from_name(name: &str) -> Result<Self, AppError> {
         match name.trim() {
             GuoHallThinning::METHOD_NAME => Ok(Self::GuoHall),
+            SequentialThinning::METHOD_NAME => Ok(Self::Sequential),
             "pass-through" => Ok(Self::PassThrough),
             other => Err(AppError::UnknownAnalysisMethod(other.to_owned())),
+        }
+    }
+
+    /// The `ThinningMethod` implementation behind this identifier.
+    #[must_use]
+    pub fn method(self) -> &'static dyn ThinningMethod {
+        match self {
+            Self::GuoHall => &GuoHallThinning,
+            Self::PassThrough => &PassThroughThinning,
+            Self::Sequential => &SequentialThinning,
         }
     }
 }
@@ -87,32 +100,15 @@ pub fn run_headless_mask_analysis(
     let classifier =
         CrossingNumberClassifier::with_include_path_points(options.include_path_points);
 
-    match options.thinning {
-        BuiltinThinning::GuoHall => {
-            let thinning = GuoHallThinning;
-            let pipeline = AnalysisPipeline::new(&preprocessor, &thinning, &classifier);
-            run_mask_analysis_with(
-                options.source_id.clone(),
-                options.source_version,
-                options.polarity,
-                mask,
-                &pipeline,
-                cancel,
-            )
-        }
-        BuiltinThinning::PassThrough => {
-            let thinning = PassThroughThinning;
-            let pipeline = AnalysisPipeline::new(&preprocessor, &thinning, &classifier);
-            run_mask_analysis_with(
-                options.source_id.clone(),
-                options.source_version,
-                options.polarity,
-                mask,
-                &pipeline,
-                cancel,
-            )
-        }
-    }
+    let pipeline = AnalysisPipeline::new(&preprocessor, options.thinning.method(), &classifier);
+    run_mask_analysis_with(
+        options.source_id.clone(),
+        options.source_version,
+        options.polarity,
+        mask,
+        &pipeline,
+        cancel,
+    )
 }
 
 /// Converts a `LevelMap` snapshot into a `BinaryMask` according to `source`, applies

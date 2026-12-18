@@ -16,6 +16,7 @@ mod mask;
 mod mask_preprocessing;
 mod pipeline;
 mod segmentation;
+mod sequential_thinning;
 mod skeleton;
 mod thinning;
 
@@ -43,5 +44,6 @@ pub use pipeline::{
     ThinningMethod, check_cancelled,
 };
 pub use segmentation::{Foreground, SegmentationSettings, Threshold, otsu_threshold, segment};
+pub use sequential_thinning::SequentialThinning;
 pub use skeleton::Skeleton;
 pub use thinning::{GuoHallThinning, count_connected_components_8, count_enclosed_holes_4};
