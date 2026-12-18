@@ -2,6 +2,7 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::catalog::{ObjectType, TerrainType};
 use crate::layer::LayerKind;
 
 /// Terrain element placed on a terrain `Layer`, referencing a `TerrainType` identifier
@@ -21,15 +22,19 @@ impl TerrainElement {
             variant: 0,
         }
     }
-}
 
-/// Kind of `GameplayObject` placed on a gameplay-object `Layer`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
-pub enum ObjectType {
-    Start,
-    Exit,
-    Key,
-    Enemy,
+    /// Creates a `TerrainElement` of a catalogue `TerrainType` with the default variant `0`.
+    #[must_use]
+    pub fn of(terrain_type: TerrainType) -> Self {
+        Self::new(terrain_type.id())
+    }
+
+    /// Catalogue `TerrainType` of this element; `None` when the identifier is not in the
+    /// built-in catalogue.
+    #[must_use]
+    pub fn terrain_type(&self) -> Option<TerrainType> {
+        TerrainType::from_id(&self.terrain_type_id)
+    }
 }
 
 /// Gameplay element placed on a gameplay-object `Layer` and excluded from terrain occupancy masks.
@@ -61,5 +66,19 @@ impl PlacedElement {
             Self::Terrain(_) => LayerKind::Terrain,
             Self::GameplayObject(_) => LayerKind::GameplayObject,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn terrain_element_of_catalogue_type_stores_its_id() {
+        let element = TerrainElement::of(TerrainType::Soil);
+        assert_eq!(element.terrain_type_id, "soil");
+        assert_eq!(element.variant, 0);
+        assert_eq!(element.terrain_type(), Some(TerrainType::Soil));
+        assert_eq!(TerrainElement::new("wall").terrain_type(), None);
     }
 }

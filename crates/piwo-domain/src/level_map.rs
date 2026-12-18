@@ -3,8 +3,9 @@
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
+use crate::catalog::{ObjectType, TerrainType};
 use crate::dimensions::Dimensions;
-use crate::element::PlacedElement;
+use crate::element::{GameplayObject, PlacedElement, TerrainElement};
 use crate::error::DomainError;
 use crate::layer::{Layer, LayerId, LayerKind};
 
@@ -13,6 +14,9 @@ pub const DEFAULT_MAP_NAME: &str = "Nowa mapa";
 
 /// Default name assigned to the initial terrain `Layer` of a new `LevelMap`.
 pub const DEFAULT_TERRAIN_LAYER_NAME: &str = "Teren 1";
+
+/// Default name assigned to the initial gameplay-object `Layer` of a new `LevelMap`.
+pub const DEFAULT_OBJECT_LAYER_NAME: &str = "Obiekty 1";
 
 /// Domain event emitted whenever a committed edit modifies a `LevelMap`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -34,10 +38,11 @@ pub struct LevelMap {
 }
 
 impl LevelMap {
-    /// Creates an empty `LevelMap` with default metadata and a single visible terrain `Layer`.
+    /// Creates an empty `LevelMap` with default metadata, an active visible terrain `Layer`
+    /// and a visible gameplay-object `Layer` above it (contract 1).
     #[must_use]
     pub fn new(dimensions: Dimensions) -> Self {
-        // DEFAULT_MAP_NAME and DEFAULT_TERRAIN_LAYER_NAME are guaranteed non-empty constants.
+        // The default layer names are guaranteed non-empty constants.
         let terrain_layer = Layer::new_empty(
             DEFAULT_TERRAIN_LAYER_NAME,
             LayerKind::Terrain,
@@ -45,13 +50,20 @@ impl LevelMap {
             dimensions,
         )
         .unwrap_or_else(|_| unreachable!("default terrain layer name is non-empty"));
+        let object_layer = Layer::new_empty(
+            DEFAULT_OBJECT_LAYER_NAME,
+            LayerKind::GameplayObject,
+            1,
+            dimensions,
+        )
+        .unwrap_or_else(|_| unreachable!("default object layer name is non-empty"));
 
         let active_layer_id = terrain_layer.id();
         Self {
             id: Uuid::new_v4(),
             name: DEFAULT_MAP_NAME.to_owned(),
             dimensions,
-            layers: vec![terrain_layer],
+            layers: vec![terrain_layer, object_layer],
             active_layer_id,
             version: 0,
         }
@@ -177,6 +189,9 @@ impl LevelMap {
     }
 
     /// Atomically places or clears a `PlacedElement` on the specified `Layer` at `(x, y)`.
+    ///
+    /// Writing a `Start`, `Exit` or `Key` follows the marker rules of contract 10, the same
+    /// as [`LevelMap::place_object`].
     pub fn set_cell(
         &mut self,
         layer_id: LayerId,
@@ -184,13 +199,15 @@ impl LevelMap {
         y: u32,
         element: Option<PlacedElement>,
     ) -> Result<MapChanged, DomainError> {
-        let layer = self
-            .layers
-            .iter_mut()
-            .find(|layer| layer.id() == layer_id)
-            .ok_or(DomainError::LayerNotFound(layer_id))?;
+        let index = self.layer_index(layer_id)?;
+        if let Some(PlacedElement::GameplayObject(object)) = &element
+            && object.object_type.is_marker()
+            && self.layers[index].kind() == LayerKind::GameplayObject
+        {
+            self.check_marker_write(layer_id, x, y, object.object_type)?;
+        }
 
-        layer.set_element(x, y, element)?;
+        self.layers[index].set_element(x, y, element)?;
         Ok(self.bump_version())
     }
 
@@ -205,6 +222,196 @@ impl LevelMap {
         self.set_cell(active_id, x, y, element)
     }
 
+    /// Terrain Brush: places a `TerrainElement` of `terrain_type` at `(x, y)` on a terrain
+    /// `Layer`.
+    ///
+    /// Returns `Ok(None)` without bumping `version` when the cell already holds exactly that
+    /// element.
+    pub fn place_terrain(
+        &mut self,
+        layer_id: LayerId,
+        x: u32,
+        y: u32,
+        terrain_type: TerrainType,
+    ) -> Result<Option<MapChanged>, DomainError> {
+        let index = self.checked_layer(layer_id, LayerKind::Terrain, x, y)?;
+        let element = PlacedElement::Terrain(TerrainElement::of(terrain_type));
+        if self.layers[index].element_at(x, y) == Some(&element) {
+            return Ok(None);
+        }
+        self.layers[index].set_element(x, y, Some(element))?;
+        Ok(Some(self.bump_version()))
+    }
+
+    /// Eraser: removes the element at `(x, y)` from `layer_id` only; other layers are not
+    /// touched.
+    ///
+    /// Erasing an empty cell returns `Ok(None)` and changes nothing.
+    pub fn erase(
+        &mut self,
+        layer_id: LayerId,
+        x: u32,
+        y: u32,
+    ) -> Result<Option<MapChanged>, DomainError> {
+        let index = self.layer_index(layer_id)?;
+        self.dimensions.row_major_index(x, y)?;
+        if self.layers[index].element_at(x, y).is_none() {
+            return Ok(None);
+        }
+        self.layers[index].set_element(x, y, None)?;
+        Ok(Some(self.bump_version()))
+    }
+
+    /// Object Brush: places a `GameplayObject` of `object_type` at `(x, y)` on a
+    /// gameplay-object `Layer`.
+    ///
+    /// `Start`, `Exit` and `Key` follow contract 10: at most one of each, inside
+    /// `Dimensions`, on free terrain and not on another gameplay object. An enemy needs only
+    /// a free cell on this layer. Placing the same object again on the same cell returns
+    /// `Ok(None)`.
+    pub fn place_object(
+        &mut self,
+        layer_id: LayerId,
+        x: u32,
+        y: u32,
+        object_type: ObjectType,
+    ) -> Result<Option<MapChanged>, DomainError> {
+        let index = self.checked_layer(layer_id, LayerKind::GameplayObject, x, y)?;
+        let element = PlacedElement::GameplayObject(GameplayObject::new(object_type));
+        match self.layers[index].element_at(x, y) {
+            Some(existing) if *existing == element => return Ok(None),
+            Some(_) => return Err(DomainError::CellOccupied { x, y }),
+            None => {}
+        }
+        if object_type.is_marker() {
+            if self.marker_location(object_type).is_some() {
+                return Err(DomainError::DuplicateMarker(object_type));
+            }
+            self.check_marker_target(x, y)?;
+        }
+        self.layers[index].set_element(x, y, Some(element))?;
+        Ok(Some(self.bump_version()))
+    }
+
+    /// Moves a placed marker to `(x, y)` under the same rules as placing it.
+    ///
+    /// Moving a marker onto its current cell returns `Ok(None)`.
+    pub fn move_marker(
+        &mut self,
+        object_type: ObjectType,
+        x: u32,
+        y: u32,
+    ) -> Result<Option<MapChanged>, DomainError> {
+        if !object_type.is_marker() {
+            return Err(DomainError::NotAMarker(object_type));
+        }
+        let (layer_id, from_x, from_y) = self
+            .marker_location(object_type)
+            .ok_or(DomainError::MarkerNotPlaced(object_type))?;
+        self.dimensions.row_major_index(x, y)?;
+        if (from_x, from_y) == (x, y) {
+            return Ok(None);
+        }
+        self.check_marker_target(x, y)?;
+        let index = self.layer_index(layer_id)?;
+        let element = PlacedElement::GameplayObject(GameplayObject::new(object_type));
+        self.layers[index].set_element(from_x, from_y, None)?;
+        self.layers[index].set_element(x, y, Some(element))?;
+        Ok(Some(self.bump_version()))
+    }
+
+    /// Cell of a marker (`Start`, `Exit`, `Key`), if it is placed.
+    #[must_use]
+    pub fn marker(&self, object_type: ObjectType) -> Option<(u32, u32)> {
+        self.marker_location(object_type).map(|(_, x, y)| (x, y))
+    }
+
+    /// Whether `(x, y)` holds terrain on at least one terrain `Layer` (contract 1).
+    ///
+    /// A `GameplayObject` never counts; positions outside `Dimensions` are not occupied.
+    #[must_use]
+    pub fn is_terrain_occupied(&self, x: u32, y: u32) -> bool {
+        self.layers
+            .iter()
+            .filter(|layer| layer.kind() == LayerKind::Terrain)
+            .any(|layer| layer.element_at(x, y).is_some())
+    }
+
+    fn marker_location(&self, object_type: ObjectType) -> Option<(LayerId, u32, u32)> {
+        self.layers
+            .iter()
+            .filter(|layer| layer.kind() == LayerKind::GameplayObject)
+            .find_map(|layer| {
+                layer.elements().find_map(|(x, y, element)| match element {
+                    PlacedElement::GameplayObject(object) if object.object_type == object_type => {
+                        Some((layer.id(), x, y))
+                    }
+                    PlacedElement::GameplayObject(_) | PlacedElement::Terrain(_) => None,
+                })
+            })
+    }
+
+    /// Validates a marker target cell (contract 10): inside `Dimensions`, free terrain and no
+    /// gameplay object on any gameplay-object `Layer`.
+    fn check_marker_target(&self, x: u32, y: u32) -> Result<(), DomainError> {
+        self.dimensions.row_major_index(x, y)?;
+        if self.is_terrain_occupied(x, y) {
+            return Err(DomainError::OccupiedByTerrain { x, y });
+        }
+        let collides = self
+            .layers
+            .iter()
+            .filter(|layer| layer.kind() == LayerKind::GameplayObject)
+            .any(|layer| layer.element_at(x, y).is_some());
+        if collides {
+            return Err(DomainError::CellOccupied { x, y });
+        }
+        Ok(())
+    }
+
+    /// Contract 10 for [`LevelMap::set_cell`] writing marker `object_type` into `(x, y)` of
+    /// `layer_id`; rewriting a marker onto its own cell is allowed.
+    fn check_marker_write(
+        &self,
+        layer_id: LayerId,
+        x: u32,
+        y: u32,
+        object_type: ObjectType,
+    ) -> Result<(), DomainError> {
+        match self.marker_location(object_type) {
+            Some(location) if location == (layer_id, x, y) => Ok(()),
+            Some(_) => Err(DomainError::DuplicateMarker(object_type)),
+            None => self.check_marker_target(x, y),
+        }
+    }
+
+    fn layer_index(&self, layer_id: LayerId) -> Result<usize, DomainError> {
+        self.layers
+            .iter()
+            .position(|layer| layer.id() == layer_id)
+            .ok_or(DomainError::LayerNotFound(layer_id))
+    }
+
+    /// Index of `layer_id` after checking its `LayerKind` and that `(x, y)` lies inside
+    /// `Dimensions`.
+    fn checked_layer(
+        &self,
+        layer_id: LayerId,
+        kind: LayerKind,
+        x: u32,
+        y: u32,
+    ) -> Result<usize, DomainError> {
+        let index = self.layer_index(layer_id)?;
+        let layer_kind = self.layers[index].kind();
+        if layer_kind != kind {
+            return Err(DomainError::IncompatibleLayerKind {
+                expected: layer_kind,
+            });
+        }
+        self.dimensions.row_major_index(x, y)?;
+        Ok(index)
+    }
+
     fn bump_version(&mut self) -> MapChanged {
         self.version += 1;
         MapChanged {
@@ -217,25 +424,32 @@ impl LevelMap {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::element::{GameplayObject, ObjectType, TerrainElement};
 
     #[test]
-    fn new_level_map_is_empty_and_has_default_terrain_layer() {
+    fn new_level_map_is_empty_and_has_default_terrain_and_object_layers() {
         let dims = Dimensions::new(24, 16).unwrap();
         let map = LevelMap::new(dims);
 
         assert_eq!(map.dimensions(), dims);
         assert_eq!(map.version(), 0);
         assert!(map.is_empty());
-        assert_eq!(map.layers().len(), 1);
+        assert_eq!(map.layers().len(), 2);
 
         let terrain_layer = &map.layers()[0];
         assert_eq!(terrain_layer.kind(), LayerKind::Terrain);
+        assert_eq!(terrain_layer.name(), DEFAULT_TERRAIN_LAYER_NAME);
         assert_eq!(terrain_layer.order(), 0);
         assert!(terrain_layer.is_visible());
         assert!(terrain_layer.is_empty());
         assert_eq!(terrain_layer.grid().dimensions(), dims);
         assert_eq!(map.active_layer_id(), terrain_layer.id());
+
+        let object_layer = &map.layers()[1];
+        assert_eq!(object_layer.kind(), LayerKind::GameplayObject);
+        assert_eq!(object_layer.name(), DEFAULT_OBJECT_LAYER_NAME);
+        assert_eq!(object_layer.order(), 1);
+        assert!(object_layer.is_visible());
+        assert!(object_layer.is_empty());
     }
 
     #[test]
@@ -308,5 +522,347 @@ mod tests {
         );
         assert!(!map.is_empty());
         assert!(!map.active_layer().cell(2, 3).unwrap().is_empty());
+    }
+
+    fn map(width: u32, height: u32) -> LevelMap {
+        LevelMap::new(Dimensions::new(width, height).unwrap())
+    }
+
+    fn terrain_layer(map: &LevelMap) -> LayerId {
+        map.layers()[0].id()
+    }
+
+    fn object_layer(map: &LevelMap) -> LayerId {
+        map.layers()[1].id()
+    }
+
+    fn terrain_at(map: &LevelMap, layer: LayerId, x: u32, y: u32) -> Option<TerrainType> {
+        match map.layer(layer)?.element_at(x, y)? {
+            PlacedElement::Terrain(terrain) => terrain.terrain_type(),
+            PlacedElement::GameplayObject(_) => None,
+        }
+    }
+
+    fn out_of_bounds(x: u32, y: u32, map: &LevelMap) -> DomainError {
+        DomainError::OutOfBounds {
+            x,
+            y,
+            width: map.dimensions().width(),
+            height: map.dimensions().height(),
+        }
+    }
+
+    // --- PIWO23: Terrain Brush ---
+
+    #[test]
+    fn terrain_brush_places_selected_type_in_valid_cell() {
+        let mut m = map(4, 4);
+        let t = terrain_layer(&m);
+        let event = m.place_terrain(t, 1, 2, TerrainType::Soil).unwrap();
+        assert_eq!(terrain_at(&m, t, 1, 2), Some(TerrainType::Soil));
+        assert_eq!(
+            event,
+            Some(MapChanged {
+                map_id: m.id(),
+                version: 1
+            })
+        );
+    }
+
+    #[test]
+    fn terrain_brush_outside_document_changes_nothing() {
+        let mut m = map(4, 4);
+        let t = terrain_layer(&m);
+        let before = m.clone();
+        for (x, y) in [(4, 0), (0, 4), (u32::MAX, 0)] {
+            assert_eq!(
+                m.place_terrain(t, x, y, TerrainType::Rock),
+                Err(out_of_bounds(x, y, &before))
+            );
+        }
+        assert_eq!(m, before);
+    }
+
+    #[test]
+    fn terrain_brush_same_type_twice_is_noop_without_version_bump() {
+        let mut m = map(4, 4);
+        let t = terrain_layer(&m);
+        m.place_terrain(t, 0, 0, TerrainType::Rock).unwrap();
+        assert_eq!(m.place_terrain(t, 0, 0, TerrainType::Rock), Ok(None));
+        assert_eq!(m.version(), 1);
+    }
+
+    #[test]
+    fn terrain_brush_replaces_other_type_and_bumps_version() {
+        let mut m = map(4, 4);
+        let t = terrain_layer(&m);
+        m.place_terrain(t, 0, 0, TerrainType::Rock).unwrap();
+        m.place_terrain(t, 0, 0, TerrainType::Soil).unwrap();
+        assert_eq!(terrain_at(&m, t, 0, 0), Some(TerrainType::Soil));
+        assert_eq!(m.version(), 2);
+    }
+
+    #[test]
+    fn terrain_brush_rejects_object_layer_and_unknown_layer() {
+        let mut m = map(4, 4);
+        let o = object_layer(&m);
+        let unknown = LayerId::new();
+        assert_eq!(
+            m.place_terrain(o, 0, 0, TerrainType::Rock),
+            Err(DomainError::IncompatibleLayerKind {
+                expected: LayerKind::GameplayObject
+            })
+        );
+        assert_eq!(
+            m.place_terrain(unknown, 0, 0, TerrainType::Rock),
+            Err(DomainError::LayerNotFound(unknown))
+        );
+        assert_eq!(m.version(), 0);
+    }
+
+    // --- PIWO24: Eraser ---
+
+    #[test]
+    fn eraser_removes_only_the_given_cell() {
+        let mut m = map(4, 4);
+        let t = terrain_layer(&m);
+        m.place_terrain(t, 1, 1, TerrainType::Rock).unwrap();
+        m.place_terrain(t, 2, 1, TerrainType::Rock).unwrap();
+        assert!(m.erase(t, 1, 1).unwrap().is_some());
+        assert_eq!(terrain_at(&m, t, 1, 1), None);
+        assert_eq!(terrain_at(&m, t, 2, 1), Some(TerrainType::Rock));
+    }
+
+    #[test]
+    fn eraser_does_not_touch_other_layers_at_same_position() {
+        let mut m = map(4, 4);
+        let (t, o) = (terrain_layer(&m), object_layer(&m));
+        m.place_object(o, 1, 1, ObjectType::Enemy).unwrap();
+        m.place_terrain(t, 1, 1, TerrainType::Rock).unwrap();
+        m.erase(t, 1, 1).unwrap();
+        assert!(m.layer(o).unwrap().element_at(1, 1).is_some());
+    }
+
+    #[test]
+    fn erasing_empty_cell_is_safe_noop() {
+        let mut m = map(4, 4);
+        let t = terrain_layer(&m);
+        let before = m.clone();
+        assert_eq!(m.erase(t, 2, 2), Ok(None));
+        assert_eq!(m, before);
+    }
+
+    #[test]
+    fn eraser_outside_bounds_is_an_error_without_change() {
+        let mut m = map(4, 4);
+        let t = terrain_layer(&m);
+        let before = m.clone();
+        assert_eq!(m.erase(t, 9, 9), Err(out_of_bounds(9, 9, &before)));
+        assert_eq!(m, before);
+    }
+
+    // --- PIWO28: Object Brush and contract 10 ---
+
+    #[test]
+    fn markers_and_enemies_can_be_placed_on_object_layer() {
+        let mut m = map(5, 5);
+        let o = object_layer(&m);
+        m.place_object(o, 0, 0, ObjectType::Start).unwrap();
+        m.place_object(o, 4, 4, ObjectType::Exit).unwrap();
+        m.place_object(o, 2, 2, ObjectType::Key).unwrap();
+        m.place_object(o, 1, 3, ObjectType::Enemy).unwrap();
+        m.place_object(o, 3, 1, ObjectType::Enemy).unwrap();
+        assert_eq!(m.marker(ObjectType::Start), Some((0, 0)));
+        assert_eq!(m.marker(ObjectType::Exit), Some((4, 4)));
+        assert_eq!(m.marker(ObjectType::Key), Some((2, 2)));
+        assert_eq!(m.version(), 5);
+    }
+
+    #[test]
+    fn second_marker_of_same_type_is_rejected() {
+        let mut m = map(5, 5);
+        let o = object_layer(&m);
+        m.place_object(o, 0, 0, ObjectType::Start).unwrap();
+        let before = m.clone();
+        assert_eq!(
+            m.place_object(o, 1, 1, ObjectType::Start),
+            Err(DomainError::DuplicateMarker(ObjectType::Start))
+        );
+        assert_eq!(m, before);
+    }
+
+    #[test]
+    fn second_marker_is_rejected_on_another_object_layer() {
+        let mut m = map(5, 5);
+        let o = object_layer(&m);
+        let (extra, _) = m.add_layer("Obiekty 2", LayerKind::GameplayObject).unwrap();
+        m.place_object(o, 0, 0, ObjectType::Exit).unwrap();
+        assert_eq!(
+            m.place_object(extra, 3, 3, ObjectType::Exit),
+            Err(DomainError::DuplicateMarker(ObjectType::Exit))
+        );
+    }
+
+    #[test]
+    fn marker_on_terrain_is_rejected_on_any_terrain_layer() {
+        let mut m = map(5, 5);
+        let o = object_layer(&m);
+        let (extra, _) = m.add_layer("Teren 2", LayerKind::Terrain).unwrap();
+        m.place_terrain(extra, 1, 1, TerrainType::Rock).unwrap();
+        assert_eq!(
+            m.place_object(o, 1, 1, ObjectType::Exit),
+            Err(DomainError::OccupiedByTerrain { x: 1, y: 1 })
+        );
+        assert_eq!(m.marker(ObjectType::Exit), None);
+    }
+
+    #[test]
+    fn marker_outside_bounds_is_rejected() {
+        let mut m = map(5, 5);
+        let o = object_layer(&m);
+        assert_eq!(
+            m.place_object(o, 5, 0, ObjectType::Start),
+            Err(out_of_bounds(5, 0, &m))
+        );
+    }
+
+    #[test]
+    fn marker_on_another_marker_or_enemy_is_rejected() {
+        let mut m = map(5, 5);
+        let o = object_layer(&m);
+        m.place_object(o, 1, 1, ObjectType::Start).unwrap();
+        m.place_object(o, 2, 2, ObjectType::Enemy).unwrap();
+        assert_eq!(
+            m.place_object(o, 1, 1, ObjectType::Exit),
+            Err(DomainError::CellOccupied { x: 1, y: 1 })
+        );
+        assert_eq!(
+            m.place_object(o, 2, 2, ObjectType::Key),
+            Err(DomainError::CellOccupied { x: 2, y: 2 })
+        );
+    }
+
+    #[test]
+    fn object_brush_rejects_terrain_layer() {
+        let mut m = map(5, 5);
+        let t = terrain_layer(&m);
+        assert_eq!(
+            m.place_object(t, 0, 0, ObjectType::Start),
+            Err(DomainError::IncompatibleLayerKind {
+                expected: LayerKind::Terrain
+            })
+        );
+    }
+
+    #[test]
+    fn placing_same_object_again_is_noop() {
+        let mut m = map(5, 5);
+        let o = object_layer(&m);
+        m.place_object(o, 1, 1, ObjectType::Start).unwrap();
+        assert_eq!(m.place_object(o, 1, 1, ObjectType::Start), Ok(None));
+        assert_eq!(m.version(), 1);
+    }
+
+    #[test]
+    fn move_marker_moves_and_validates_target() {
+        let mut m = map(5, 5);
+        let (t, o) = (terrain_layer(&m), object_layer(&m));
+        m.place_object(o, 0, 0, ObjectType::Start).unwrap();
+        m.place_object(o, 3, 3, ObjectType::Exit).unwrap();
+        m.place_terrain(t, 2, 0, TerrainType::Rock).unwrap();
+
+        assert!(m.move_marker(ObjectType::Start, 1, 0).unwrap().is_some());
+        assert_eq!(m.marker(ObjectType::Start), Some((1, 0)));
+        assert_eq!(m.layer(o).unwrap().element_at(0, 0), None);
+
+        assert_eq!(
+            m.move_marker(ObjectType::Start, 2, 0),
+            Err(DomainError::OccupiedByTerrain { x: 2, y: 0 })
+        );
+        assert_eq!(
+            m.move_marker(ObjectType::Start, 3, 3),
+            Err(DomainError::CellOccupied { x: 3, y: 3 })
+        );
+        assert_eq!(
+            m.move_marker(ObjectType::Start, 5, 0),
+            Err(out_of_bounds(5, 0, &m))
+        );
+        assert_eq!(m.marker(ObjectType::Start), Some((1, 0)));
+        assert_eq!(m.move_marker(ObjectType::Start, 1, 0), Ok(None));
+    }
+
+    #[test]
+    fn move_marker_errors_for_enemy_and_missing_marker() {
+        let mut m = map(5, 5);
+        assert_eq!(
+            m.move_marker(ObjectType::Enemy, 0, 0),
+            Err(DomainError::NotAMarker(ObjectType::Enemy))
+        );
+        assert_eq!(
+            m.move_marker(ObjectType::Key, 0, 0),
+            Err(DomainError::MarkerNotPlaced(ObjectType::Key))
+        );
+    }
+
+    #[test]
+    fn set_cell_enforces_marker_rules() {
+        let mut m = map(5, 5);
+        let (t, o) = (terrain_layer(&m), object_layer(&m));
+        let start = Some(PlacedElement::GameplayObject(GameplayObject::new(
+            ObjectType::Start,
+        )));
+        m.set_cell(
+            t,
+            2,
+            2,
+            Some(PlacedElement::Terrain(TerrainElement::new("wall"))),
+        )
+        .unwrap();
+        m.set_cell(o, 0, 0, start.clone()).unwrap();
+        // Rewriting the marker onto its own cell is allowed.
+        m.set_cell(o, 0, 0, start.clone()).unwrap();
+        let before = m.clone();
+
+        assert_eq!(
+            m.set_cell(o, 1, 1, start.clone()),
+            Err(DomainError::DuplicateMarker(ObjectType::Start))
+        );
+        let exit = Some(PlacedElement::GameplayObject(GameplayObject::new(
+            ObjectType::Exit,
+        )));
+        assert_eq!(
+            m.set_cell(o, 2, 2, exit.clone()),
+            Err(DomainError::OccupiedByTerrain { x: 2, y: 2 })
+        );
+        assert_eq!(
+            m.set_cell(o, 0, 0, exit),
+            Err(DomainError::CellOccupied { x: 0, y: 0 })
+        );
+        assert_eq!(m, before);
+    }
+
+    #[test]
+    fn gameplay_objects_do_not_change_terrain_occupancy() {
+        let mut m = map(5, 5);
+        let (t, o) = (terrain_layer(&m), object_layer(&m));
+        m.place_object(o, 1, 1, ObjectType::Start).unwrap();
+        m.place_object(o, 2, 2, ObjectType::Enemy).unwrap();
+        for y in 0..5 {
+            for x in 0..5 {
+                assert!(!m.is_terrain_occupied(x, y));
+            }
+        }
+        m.place_terrain(t, 3, 3, TerrainType::Rock).unwrap();
+        assert!(m.is_terrain_occupied(3, 3));
+    }
+
+    #[test]
+    fn terrain_edit_over_marker_is_allowed_and_keeps_marker() {
+        // Contract 10: a later terrain edit may invalidate a marker; analysis reports it.
+        let mut m = map(5, 5);
+        let (t, o) = (terrain_layer(&m), object_layer(&m));
+        m.place_object(o, 1, 1, ObjectType::Start).unwrap();
+        assert!(m.place_terrain(t, 1, 1, TerrainType::Rock).is_ok());
+        assert_eq!(m.marker(ObjectType::Start), Some((1, 1)));
     }
 }

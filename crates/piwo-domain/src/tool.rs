@@ -1,34 +1,42 @@
-//! **Tool**: operacje edytora stosowane do aktywnej **Layer**.
+//! `Tool`: editor operations applied to a `Cell` of the active `Layer`.
 
 use crate::catalog::{ObjectType, TerrainType};
-use crate::dimensions::Position;
-use crate::events::MapChanged;
+use crate::error::DomainError;
 use crate::layer::LayerId;
-use crate::level_map::{EditError, LevelMap};
+use crate::level_map::{LevelMap, MapChanged};
 
-/// Narzędzie edytora. **Flood Fill** (PIWO04) i wstawianie **Structure** (PIWO16)
-/// dołączają jako kolejne warianty.
+/// Editor tool. `FloodFill` (`PIWO04`) and `Structure` placement (`PIWO16`) join as further
+/// variants.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Tool {
+    /// Terrain Brush placing a `TerrainElement` of the given `TerrainType`.
     TerrainBrush(TerrainType),
+    /// Object Brush placing a `GameplayObject` of the given `ObjectType`.
     ObjectBrush(ObjectType),
+    /// Eraser removing the `PlacedElement` from the cell.
     Eraser,
 }
 
+impl Default for Tool {
+    /// Terrain Brush with the first catalogue `TerrainType`.
+    fn default() -> Self {
+        Self::TerrainBrush(TerrainType::ALL[0])
+    }
+}
+
 impl Tool {
-    /// Stosuje narzędzie do **Cell** aktywnej warstwy. `Ok(None)` oznacza brak zmiany.
+    /// Applies the tool to `(x, y)` on `layer_id`. `Ok(None)` means that nothing changed.
     pub fn apply(
-        &self,
+        self,
         map: &mut LevelMap,
-        active_layer: LayerId,
-        position: Position,
-    ) -> Result<Option<MapChanged>, EditError> {
-        match *self {
-            Tool::TerrainBrush(terrain_type) => {
-                map.place_terrain(active_layer, position, terrain_type)
-            }
-            Tool::ObjectBrush(object_type) => map.place_object(active_layer, position, object_type),
-            Tool::Eraser => map.erase(active_layer, position),
+        layer_id: LayerId,
+        x: u32,
+        y: u32,
+    ) -> Result<Option<MapChanged>, DomainError> {
+        match self {
+            Self::TerrainBrush(terrain_type) => map.place_terrain(layer_id, x, y, terrain_type),
+            Self::ObjectBrush(object_type) => map.place_object(layer_id, x, y, object_type),
+            Self::Eraser => map.erase(layer_id, x, y),
         }
     }
 }
@@ -39,26 +47,30 @@ mod tests {
     use crate::dimensions::Dimensions;
 
     #[test]
-    fn tools_apply_to_active_layer() {
+    fn tools_apply_to_given_layer() {
         let mut m = LevelMap::new(Dimensions::new(3, 3).unwrap());
-        let pos = Position::new(1, 1);
-        let t = LevelMap::TERRAIN_LAYER;
-        let o = LevelMap::OBJECT_LAYER;
+        let t = m.layers()[0].id();
+        let o = m.layers()[1].id();
 
         assert!(
             Tool::TerrainBrush(TerrainType::Rock)
-                .apply(&mut m, t, pos)
+                .apply(&mut m, t, 1, 1)
                 .unwrap()
                 .is_some()
         );
-        assert!(Tool::Eraser.apply(&mut m, t, pos).unwrap().is_some());
-        assert_eq!(Tool::Eraser.apply(&mut m, t, pos), Ok(None));
+        assert!(Tool::Eraser.apply(&mut m, t, 1, 1).unwrap().is_some());
+        assert_eq!(Tool::Eraser.apply(&mut m, t, 1, 1), Ok(None));
         assert!(
             Tool::ObjectBrush(ObjectType::Start)
-                .apply(&mut m, o, pos)
+                .apply(&mut m, o, 1, 1)
                 .unwrap()
                 .is_some()
         );
-        assert_eq!(m.marker(ObjectType::Start), Some(pos));
+        assert_eq!(m.marker(ObjectType::Start), Some((1, 1)));
+    }
+
+    #[test]
+    fn default_tool_is_terrain_brush() {
+        assert_eq!(Tool::default(), Tool::TerrainBrush(TerrainType::Rock));
     }
 }

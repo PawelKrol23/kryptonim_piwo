@@ -1,9 +1,11 @@
 //! User-facing application errors formatted in Polish for GUI and CLI presentation.
 
 use piwo_analysis::AnalysisError;
-use piwo_domain::DomainError;
+use piwo_domain::{DomainError, LayerKind, ObjectType};
 use piwo_io::IoError;
 use thiserror::Error;
+
+use crate::labels::{layer_kind_label, object_type_label};
 
 /// Errors returned by `piwo-app` use cases, with Polish user-facing descriptions.
 #[derive(Debug, Error)]
@@ -40,6 +42,37 @@ pub enum AppError {
     /// Document or layer name is empty.
     #[error("Nazwa nie może być pusta.")]
     EmptyName,
+
+    /// Edited cell lies outside `LevelMap` `Dimensions`, e.g. a click outside the document.
+    #[error("Komórka ({x}, {y}) leży poza wymiarami mapy ({width} × {height}).")]
+    CellOutOfBounds {
+        x: i64,
+        y: i64,
+        width: u32,
+        height: u32,
+    },
+
+    /// Element category does not match the `LayerKind` of the target `Layer`.
+    #[error(
+        "Warstwa {} nie przyjmuje tego rodzaju elementu. Wybierz inną aktywną warstwę.",
+        layer_kind_label(*.layer_kind)
+    )]
+    IncompatibleLayerKind { layer_kind: LayerKind },
+
+    /// Marker target cell holds terrain (contract 10).
+    #[error("Komórka ({x}, {y}) jest zajęta przez teren.")]
+    OccupiedByTerrain { x: u32, y: u32 },
+
+    /// Target cell already holds another `GameplayObject`.
+    #[error("Komórka ({x}, {y}) jest zajęta przez inny obiekt.")]
+    CellOccupied { x: u32, y: u32 },
+
+    /// A second `Start`, `Exit` or `Key` would be placed (contract 10).
+    #[error(
+        "Na mapie jest już marker {}; może być tylko jeden.",
+        object_type_label(*.0)
+    )]
+    DuplicateMarker(ObjectType),
 
     /// Operation attempted when no `LevelMap` is open.
     #[error("Brak otwartego dokumentu Level Map.")]
@@ -112,6 +145,32 @@ impl PartialEq for AppError {
             (Self::DimensionsTooLarge { max: m1 }, Self::DimensionsTooLarge { max: m2 }) => {
                 m1 == m2
             }
+            (
+                Self::CellOutOfBounds {
+                    x: x1,
+                    y: y1,
+                    width: w1,
+                    height: h1,
+                },
+                Self::CellOutOfBounds {
+                    x: x2,
+                    y: y2,
+                    width: w2,
+                    height: h2,
+                },
+            ) => x1 == x2 && y1 == y2 && w1 == w2 && h1 == h2,
+            (
+                Self::IncompatibleLayerKind { layer_kind: k1 },
+                Self::IncompatibleLayerKind { layer_kind: k2 },
+            ) => k1 == k2,
+            (
+                Self::OccupiedByTerrain { x: x1, y: y1 },
+                Self::OccupiedByTerrain { x: x2, y: y2 },
+            )
+            | (Self::CellOccupied { x: x1, y: y1 }, Self::CellOccupied { x: x2, y: y2 }) => {
+                x1 == x2 && y1 == y2
+            }
+            (Self::DuplicateMarker(a), Self::DuplicateMarker(b)) => a == b,
             (Self::UnknownAnalysisMethod(a), Self::UnknownAnalysisMethod(b))
             | (Self::InvalidMaskFilter(a), Self::InvalidMaskFilter(b)) => a == b,
             (
@@ -159,6 +218,23 @@ impl From<DomainError> for AppError {
                 map_width,
                 map_height,
             },
+            DomainError::OutOfBounds {
+                x,
+                y,
+                width,
+                height,
+            } => Self::CellOutOfBounds {
+                x: i64::from(x),
+                y: i64::from(y),
+                width,
+                height,
+            },
+            DomainError::IncompatibleLayerKind { expected } => Self::IncompatibleLayerKind {
+                layer_kind: expected,
+            },
+            DomainError::OccupiedByTerrain { x, y } => Self::OccupiedByTerrain { x, y },
+            DomainError::CellOccupied { x, y } => Self::CellOccupied { x, y },
+            DomainError::DuplicateMarker(object_type) => Self::DuplicateMarker(object_type),
             other => Self::Domain(other),
         }
     }

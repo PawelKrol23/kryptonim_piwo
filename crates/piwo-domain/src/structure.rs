@@ -1,62 +1,68 @@
-//! **Structure**: wielokrotnie używany wzorzec układu elementów.
+//! `Structure`: reusable pattern of `PlacedElement` instances.
 
 use std::collections::BTreeSet;
 
-use thiserror::Error;
+use crate::element::PlacedElement;
+use crate::error::DomainError;
+use crate::layer::LayerKind;
+use crate::position::Position;
 
-use crate::dimensions::Position;
-use crate::layer::{LayerKind, PlacedElement};
-
-/// Błąd tworzenia **Structure**.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Error)]
-pub enum StructureError {
-    #[error("struktura nie zawiera żadnych elementów")]
-    Empty,
-    #[error("dwa elementy tego samego rodzaju warstwy w pozycji lokalnej ({x}, {y})", x = .0.x, y = .0.y)]
-    DuplicateCell(Position),
-    #[error("element nie pasuje do rodzaju warstwy przypisanego w strukturze")]
-    KindMismatch,
-}
-
-/// Element wzorca: pozycja lokalna względem początku i rodzaj **Layer**.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// Pattern element: local position relative to the origin and target `LayerKind`.
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct StructureElement {
     pub offset: Position,
     pub layer_kind: LayerKind,
     pub element: PlacedElement,
 }
 
-/// Niepusty wzorzec z unikalnymi pozycjami lokalnymi w obrębie rodzaju warstwy.
-/// Elementy są trzymane w kolejności wierszowej (deterministycznie).
+/// Non-empty pattern with unique local positions per `LayerKind`.
+///
+/// Elements are kept in deterministic row-major order.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Structure {
     elements: Vec<StructureElement>,
 }
 
 impl Structure {
-    pub fn new(mut elements: Vec<StructureElement>) -> Result<Self, StructureError> {
+    /// Validates and creates a `Structure`: it must be non-empty, every element must match
+    /// its `LayerKind`, and no two elements may share a local position on the same kind.
+    pub fn new(mut elements: Vec<StructureElement>) -> Result<Self, DomainError> {
         if elements.is_empty() {
-            return Err(StructureError::Empty);
+            return Err(DomainError::EmptyStructure);
         }
-        if elements
+        if let Some(mismatch) = elements
             .iter()
-            .any(|e| e.element.layer_kind() != e.layer_kind)
+            .find(|e| e.element.required_layer_kind() != e.layer_kind)
         {
-            return Err(StructureError::KindMismatch);
+            return Err(DomainError::IncompatibleLayerKind {
+                expected: mismatch.layer_kind,
+            });
         }
-        elements.sort_by_key(|e| (e.offset, matches!(e.layer_kind, LayerKind::GameplayObject)));
+        elements.sort_by_key(|e| (e.offset, kind_order(e.layer_kind)));
         let mut seen = BTreeSet::new();
         for e in &elements {
-            let key = (e.offset, matches!(e.layer_kind, LayerKind::GameplayObject));
-            if !seen.insert(key) {
-                return Err(StructureError::DuplicateCell(e.offset));
+            if !seen.insert((e.offset, kind_order(e.layer_kind))) {
+                return Err(DomainError::DuplicateStructureCell {
+                    x: e.offset.x,
+                    y: e.offset.y,
+                });
             }
         }
         Ok(Self { elements })
     }
 
+    /// Elements in row-major order of their local positions.
+    #[must_use]
     pub fn elements(&self) -> &[StructureElement] {
         &self.elements
+    }
+}
+
+/// Deterministic tie-break between kinds at the same local position: terrain first.
+const fn kind_order(kind: LayerKind) -> u8 {
+    match kind {
+        LayerKind::Terrain => 0,
+        LayerKind::GameplayObject => 1,
     }
 }
 
@@ -64,28 +70,26 @@ impl Structure {
 mod tests {
     use super::*;
     use crate::catalog::TerrainType;
-    use crate::layer::TerrainElement;
+    use crate::element::TerrainElement;
 
     fn rock(x: i32, y: i32) -> StructureElement {
         StructureElement {
             offset: Position::new(x, y),
             layer_kind: LayerKind::Terrain,
-            element: PlacedElement::Terrain(TerrainElement {
-                terrain_type: TerrainType::Rock,
-            }),
+            element: PlacedElement::Terrain(TerrainElement::of(TerrainType::Rock)),
         }
     }
 
     #[test]
     fn empty_structure_is_rejected() {
-        assert_eq!(Structure::new(vec![]), Err(StructureError::Empty));
+        assert_eq!(Structure::new(vec![]), Err(DomainError::EmptyStructure));
     }
 
     #[test]
     fn duplicate_offset_is_rejected() {
         assert_eq!(
             Structure::new(vec![rock(0, 0), rock(0, 0)]),
-            Err(StructureError::DuplicateCell(Position::new(0, 0)))
+            Err(DomainError::DuplicateStructureCell { x: 0, y: 0 })
         );
     }
 
@@ -93,7 +97,12 @@ mod tests {
     fn kind_mismatch_is_rejected() {
         let mut e = rock(0, 0);
         e.layer_kind = LayerKind::GameplayObject;
-        assert_eq!(Structure::new(vec![e]), Err(StructureError::KindMismatch));
+        assert_eq!(
+            Structure::new(vec![e]),
+            Err(DomainError::IncompatibleLayerKind {
+                expected: LayerKind::GameplayObject
+            })
+        );
     }
 
     #[test]

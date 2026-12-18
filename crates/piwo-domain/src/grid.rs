@@ -77,6 +77,19 @@ impl Grid {
         &self.cells
     }
 
+    /// Occupied cells as `(x, y, element)` in row-major order (`y * width + x`).
+    pub fn elements(&self) -> impl Iterator<Item = (u32, u32, &PlacedElement)> {
+        let width = self.dimensions.width() as usize;
+        self.cells
+            .iter()
+            .enumerate()
+            .filter_map(move |(index, cell)| {
+                let element = cell.element()?;
+                // `index < width * height` and both axes are bounded by `MAX_DIMENSION`.
+                Some(((index % width) as u32, (index / width) as u32, element))
+            })
+    }
+
     pub(crate) fn cell_mut(&mut self, x: u32, y: u32) -> Result<&mut Cell, DomainError> {
         let index = self.dimensions.row_major_index(x, y)?;
         Ok(&mut self.cells[index])
