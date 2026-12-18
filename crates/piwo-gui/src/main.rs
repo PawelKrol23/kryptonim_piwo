@@ -10,6 +10,8 @@ mod terrain_variants;
 
 use std::path::{Path, PathBuf};
 
+mod layer_panel;
+
 use eframe::egui;
 use piwo_app::{
     AnalysisResult, BinaryMask, CellChange, DEFAULT_MAP_NAME, EditorSession, FeaturePointCategory,
@@ -383,6 +385,13 @@ impl PiwoApp {
 
     /// Applies the Active Tool to a clicked cell; an invalid edit only shows a message.
     fn apply_tool_at(&mut self, x: i64, y: i64) {
+        if self
+            .session
+            .current_map()
+            .is_some_and(|map| !map.active_layer().is_visible())
+        {
+            return;
+        }
         match self.session.apply_active_tool(x, y) {
             Ok(Some(_)) => self.status_message = None,
             Ok(None) => {}
@@ -547,6 +556,7 @@ impl PiwoApp {
         let mut layer_toggles: Vec<(LayerId, bool)> = Vec::new();
         let mut requested_tool = None;
         let mut requested_active_layer = None;
+        let mut visibility = None;
         let mut requested_polarity = self.session.mask_source().polarity;
         let mut apply_selection = false;
         let mut clear_selection = false;
@@ -598,20 +608,7 @@ impl PiwoApp {
                                 "Pokaż szczegóły wariantu",
                             ).on_hover_text("Najedź na pole terenu, aby zobaczyć jego wariant i sposób obliczenia.");
                             ui.add_space(4.0);
-                            ui.label("Aktywna warstwa:");
-                            for layer in map.layers() {
-                                let label = format!(
-                                    "{} (warstwa {})",
-                                    layer.name(),
-                                    layer_kind_label(layer.kind())
-                                );
-                                if ui
-                                    .radio(map.active_layer_id() == layer.id(), label)
-                                    .clicked()
-                                {
-                                    requested_active_layer = Some(layer.id());
-                                }
-                            }
+                            (requested_active_layer, visibility) = layer_panel::show(ui, map);
                             if !tool_fits_layer(active_tool, map.active_layer().kind()) {
                                 ui.colored_label(
                                     egui::Color32::from_rgb(230, 175, 70),
@@ -738,6 +735,11 @@ impl PiwoApp {
 
         if let Some(tool) = requested_tool {
             self.session.set_active_tool(tool);
+        }
+        if let Some((id, visible)) = visibility
+            && let Err(err) = self.session.set_layer_visibility(id, visible)
+        {
+            self.status_message = Some(err.to_string());
         }
         if let Some(layer_id) = requested_active_layer
             && let Err(err) = self.session.set_active_layer(layer_id)
