@@ -13,7 +13,7 @@ Każdy zajęty sąsiad wnosi jeden bit. N = 1, E = 2, S = 4, W = 8. Suma jest nu
 | Rozgałęzienie | 7, 11, 13, 14 | NES, NEW, NSW, ESW |
 | Skrzyżowanie | 15 | NESW |
 
-Edycja przelicza maksymalnie pięć pól w ramach jednej zmiany wersji. Odczyt pliku zachowuje zapisane numery, także starsze. Bezpośrednie przekazanie niezerowego wariantu do set_cell zachowuje go w polu środkowym. Nieznany numer jest rysowany bez połączeń. Przy szerokości pola poniżej 7 punktów interfejs pokazuje tylko kolor.
+Edycja przelicza maksymalnie pięć pól w ramach jednej zmiany wersji. Odczyt pliku zachowuje zapisane numery, także starsze. Bezpośrednie przekazanie niezerowego wariantu do set_cell zachowuje go w polu środkowym. Podgląd wyznacza kierunki z bieżącego sąsiedztwa. Starsze numery wariantów nie powodują fałszywych połączeń. Sam podgląd nie zmienia zapisanej mapy. Pędzel porównuje typ i wyliczony wariant, więc może poprawić stary numer przy ponownym malowaniu tego samego materiału. Przy szerokości pola poniżej 7 punktów interfejs pokazuje tylko kolor.
 
 Crossing Number klasyfikuje punkt szkieletu według ośmiu sąsiadów. Orientację grafiki wyznacza wyłącznie powyższa tabela na podstawie zajętości terenu przed ścienianiem.
 

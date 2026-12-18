@@ -1561,7 +1561,7 @@ fn render_level_map_grid(
                                     0.0,
                                     terrain_color(terrain.terrain_type()),
                                 );
-                                terrain_variants::draw(&painter, cell_rect, terrain);
+                                terrain_variants::draw(&painter, cell_rect, layer, x, y);
                             }
                             PlacedElement::GameplayObject(object) => {
                                 painter.circle_filled(

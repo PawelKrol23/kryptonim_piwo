@@ -1,6 +1,5 @@
 //! Four-neighbour terrain connections on one layer (PIWO03).
 use super::{Layer, LayerKind, PlacedElement};
-use crate::TerrainElement;
 
 const N: (i32, i32) = (0, -1);
 const E: (i32, i32) = (1, 0);
@@ -28,17 +27,6 @@ const CONNECTIONS: [&[(i32, i32)]; 16] = [
     &[N, E, S, W],
 ];
 
-impl TerrainElement {
-    /// Unit offsets for drawing this variant. Unknown stored IDs have no connections.
-    #[must_use]
-    pub fn connections(&self) -> &'static [(i32, i32)] {
-        CONNECTIONS
-            .get(usize::from(self.variant))
-            .copied()
-            .unwrap_or_default()
-    }
-}
-
 fn neighbors(x: u32, y: u32) -> impl Iterator<Item = (u16, u32, u32)> {
     DIRECTIONS
         .into_iter()
@@ -53,11 +41,29 @@ fn neighbors(x: u32, y: u32) -> impl Iterator<Item = (u16, u32, u32)> {
 }
 
 impl Layer {
-    pub(crate) fn update_terrain_variants(&mut self, x: u32, y: u32, keep_center: bool) {
+    /// Read connections from occupancy, even when a legacy map stores unrelated variant IDs.
+    #[must_use]
+    pub fn terrain_connections(&self, x: u32, y: u32) -> &'static [(i32, i32)] {
+        if !matches!(self.element_at(x, y), Some(PlacedElement::Terrain(_))) {
+            return &[];
+        }
+        CONNECTIONS[usize::from(self.terrain_variant(x, y))]
+    }
+
+    pub(crate) fn terrain_variant(&self, x: u32, y: u32) -> u16 {
+        neighbors(x, y)
+            .filter(|&(_, nx, ny)| self.element_at(nx, ny).is_some())
+            .fold(0, |mask, (bit, _, _)| mask | bit)
+    }
+
+    pub(crate) fn update_terrain_variants(&mut self, x: u32, y: u32) {
         if self.kind != LayerKind::Terrain {
             return;
         }
-        let center = (!keep_center).then_some((x, y));
+        // Preserve explicit IDs supplied via set_cell. The brush already computed its center.
+        let center =
+            matches!(self.element_at(x, y), Some(PlacedElement::Terrain(t)) if t.variant == 0)
+                .then_some((x, y));
         for (cx, cy) in center
             .into_iter()
             .chain(neighbors(x, y).map(|(_, x, y)| (x, y)))
@@ -65,9 +71,7 @@ impl Layer {
             let Some(PlacedElement::Terrain(terrain)) = self.element_at(cx, cy) else {
                 continue;
             };
-            let variant = neighbors(cx, cy)
-                .filter(|&(_, nx, ny)| self.element_at(nx, ny).is_some())
-                .fold(0, |mask, (bit, _, _)| mask | bit);
+            let variant = self.terrain_variant(cx, cy);
             if terrain.variant != variant {
                 let mut updated = terrain.clone();
                 updated.variant = variant;
@@ -110,7 +114,9 @@ mod tests {
             );
             for (i, (dx, dy)) in DIRECTIONS.into_iter().enumerate() {
                 assert_eq!(
-                    CONNECTIONS[mask as usize].contains(&(dx, dy)),
+                    map.active_layer()
+                        .terrain_connections(1, 1)
+                        .contains(&(dx, dy)),
                     mask & (1 << i) != 0
                 );
                 if mask & (1 << i) != 0 {
