@@ -13,6 +13,7 @@ mod catalog;
 mod dimensions;
 mod element;
 mod error;
+mod flood_fill;
 mod grid;
 mod layer;
 mod level_map;

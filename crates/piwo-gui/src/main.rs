@@ -912,8 +912,12 @@ impl PiwoApp {
         if open_requested {
             self.open_map_with_dialog();
         }
-        if let Some((x, y)) = clicked_cell {
-            self.apply_tool_at(x, y);
+        if let Some(edit) = clicked_cell {
+            // Flood Fill acts once per click, not on every cell crossed by a drag.
+            let fills = matches!(self.session.active_tool(), Tool::FloodFill(_));
+            if edit.stroke_start || !fills {
+                self.apply_tool_at(edit.x, edit.y);
+            }
         }
     }
 
@@ -1477,6 +1481,15 @@ fn render_binary_mask_details(ui: &mut egui::Ui, mask: &BinaryMask, polarity: Ma
     }
 }
 
+/// Cell pointed at on the map canvas; `stroke_start` marks a click or the first frame of a
+/// drag.
+#[derive(Debug, Clone, Copy)]
+struct CanvasEdit {
+    x: i64,
+    y: i64,
+    stroke_start: bool,
+}
+
 /// Renders the Active Tool choice grouped by element kind; returns a newly selected `Tool`.
 fn render_tool_palette(ui: &mut egui::Ui, active_tool: Tool) -> Option<Tool> {
     let mut requested = None;
@@ -1511,13 +1524,25 @@ fn render_tool_palette(ui: &mut egui::Ui, active_tool: Tool) -> Option<Tool> {
     {
         requested = Some(Tool::Eraser);
     }
+    ui.label("Wypełnianie (Flood Fill):");
+    ui.horizontal_wrapped(|ui| {
+        for terrain_type in TerrainType::ALL {
+            let tool = Tool::FloodFill(terrain_type);
+            if ui
+                .selectable_label(active_tool == tool, terrain_type_label(terrain_type))
+                .clicked()
+            {
+                requested = Some(tool);
+            }
+        }
+    });
     requested
 }
 
 /// Whether `tool` places or removes elements on a `Layer` of `kind`.
 const fn tool_fits_layer(tool: Tool, kind: LayerKind) -> bool {
     match tool {
-        Tool::TerrainBrush(_) => matches!(kind, LayerKind::Terrain),
+        Tool::TerrainBrush(_) | Tool::FloodFill(_) => matches!(kind, LayerKind::Terrain),
         Tool::ObjectBrush(_) => matches!(kind, LayerKind::GameplayObject),
         Tool::Eraser => true,
     }
@@ -1551,7 +1576,7 @@ fn render_level_map_grid(
     analysis: Option<&AnalysisResult>,
     preprocessing: Option<&PreprocessingComparison>,
     overlays: OverlayVisibility,
-) -> Option<(i64, i64)> {
+) -> Option<CanvasEdit> {
     let dims = map.dimensions();
     let width_f = dims.width() as f32;
     let height_f = dims.height() as f32;
@@ -1769,12 +1794,14 @@ fn render_level_map_grid(
 
             // Cell under a click or drag, passed to the Active Tool
             let edited_cell = if response.clicked() || response.dragged() {
+                let stroke_start = response.clicked() || response.drag_started();
                 response.interact_pointer_pos().map(|pointer| {
                     let rel = pointer - rect.min;
-                    (
-                        (rel.x / cell_px).floor() as i64,
-                        (rel.y / cell_px).floor() as i64,
-                    )
+                    CanvasEdit {
+                        x: (rel.x / cell_px).floor() as i64,
+                        y: (rel.y / cell_px).floor() as i64,
+                        stroke_start,
+                    }
                 })
             } else {
                 None
