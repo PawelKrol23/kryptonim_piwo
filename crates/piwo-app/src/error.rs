@@ -2,7 +2,7 @@
 
 use piwo_analysis::AnalysisError;
 use piwo_domain::{DomainError, LayerKind, ObjectType};
-use piwo_io::IoError;
+use piwo_io::{IoError, LevelMapFileError, MalformedKind};
 use thiserror::Error;
 
 use crate::labels::{layer_kind_label, object_type_label};
@@ -94,6 +94,28 @@ pub enum AppError {
     )]
     MaskFilterRadiusOutOfRange { radius: u32, min: u32, max: u32 },
 
+    /// A `LevelMap` file could not be read from disk.
+    #[error("Nie udało się odczytać pliku „{path}”: {reason}")]
+    MapFileRead { path: String, reason: String },
+
+    /// A `LevelMap` file could not be written to disk.
+    #[error("Nie udało się zapisać pliku „{path}”: {reason}")]
+    MapFileWrite { path: String, reason: String },
+
+    /// The file is not JSON or does not have the structure of a `LevelMap` document.
+    #[error("Plik jest uszkodzony albo nie jest dokumentem Level Map: {reason}.")]
+    CorruptMapFile { reason: String },
+
+    /// The file declares a format version this build cannot read.
+    #[error(
+        "Nieobsługiwana wersja formatu pliku Level Map: {found} (obsługiwana wersja: {supported})."
+    )]
+    UnsupportedMapFileVersion { found: String, supported: u32 },
+
+    /// The file content breaks a `LevelMap` rule, e.g. an element outside `Dimensions`.
+    #[error("Plik zawiera niepoprawną mapę: {reason}")]
+    InvalidMapFile { reason: String },
+
     /// Underlying domain validation error.
     #[error("Błąd walidacji modelu: {0}")]
     Domain(DomainError),
@@ -171,6 +193,38 @@ impl PartialEq for AppError {
                 x1 == x2 && y1 == y2
             }
             (Self::DuplicateMarker(a), Self::DuplicateMarker(b)) => a == b,
+            (
+                Self::MapFileRead {
+                    path: p1,
+                    reason: r1,
+                },
+                Self::MapFileRead {
+                    path: p2,
+                    reason: r2,
+                },
+            )
+            | (
+                Self::MapFileWrite {
+                    path: p1,
+                    reason: r1,
+                },
+                Self::MapFileWrite {
+                    path: p2,
+                    reason: r2,
+                },
+            ) => p1 == p2 && r1 == r2,
+            (Self::CorruptMapFile { reason: a }, Self::CorruptMapFile { reason: b })
+            | (Self::InvalidMapFile { reason: a }, Self::InvalidMapFile { reason: b }) => a == b,
+            (
+                Self::UnsupportedMapFileVersion {
+                    found: f1,
+                    supported: s1,
+                },
+                Self::UnsupportedMapFileVersion {
+                    found: f2,
+                    supported: s2,
+                },
+            ) => f1 == f2 && s1 == s2,
             (Self::UnknownAnalysisMethod(a), Self::UnknownAnalysisMethod(b))
             | (Self::InvalidMaskFilter(a), Self::InvalidMaskFilter(b)) => a == b,
             (
@@ -237,5 +291,88 @@ impl From<DomainError> for AppError {
             DomainError::DuplicateMarker(object_type) => Self::DuplicateMarker(object_type),
             other => Self::Domain(other),
         }
+    }
+}
+
+impl From<LevelMapFileError> for AppError {
+    fn from(err: LevelMapFileError) -> Self {
+        match err {
+            LevelMapFileError::Read { path, source } => Self::MapFileRead {
+                path: path.display().to_string(),
+                reason: source.to_string(),
+            },
+            LevelMapFileError::Write { path, source } => Self::MapFileWrite {
+                path: path.display().to_string(),
+                reason: source.to_string(),
+            },
+            // `save_level_map` reports this case as `Write` with the path; only direct
+            // `level_map_to_json` callers can get here.
+            LevelMapFileError::Serialize(source) => Self::MapFileWrite {
+                path: "—".to_owned(),
+                reason: source.to_string(),
+            },
+            LevelMapFileError::Malformed {
+                kind,
+                line,
+                column,
+                detail,
+            } => Self::CorruptMapFile {
+                reason: malformed_reason(kind, line, column, &detail),
+            },
+            LevelMapFileError::MissingFormatVersion => Self::CorruptMapFile {
+                reason: "brak pola format_version".to_owned(),
+            },
+            LevelMapFileError::UnsupportedVersion { found, supported } => {
+                Self::UnsupportedMapFileVersion { found, supported }
+            }
+            LevelMapFileError::ElementOutOfBounds {
+                layer,
+                x,
+                y,
+                width,
+                height,
+            } => Self::InvalidMapFile {
+                reason: format!(
+                    "element na warstwie „{layer}” w komórce ({x}, {y}) leży poza wymiarami mapy ({width} × {height})."
+                ),
+            },
+            LevelMapFileError::Invalid(domain) => Self::InvalidMapFile {
+                reason: map_file_rule_reason(domain),
+            },
+        }
+    }
+}
+
+/// Polish description of a file text that could not be parsed, with its position.
+fn malformed_reason(kind: MalformedKind, line: usize, column: usize, detail: &str) -> String {
+    let position = format!("wiersz {line}, kolumna {column}");
+    match kind {
+        MalformedKind::Syntax => format!("błąd składni JSON ({position})"),
+        MalformedKind::UnexpectedEnd => {
+            format!("plik urywa się przed końcem dokumentu ({position})")
+        }
+        MalformedKind::Structure => {
+            format!("niezgodna struktura danych ({position}; {detail})")
+        }
+    }
+}
+
+/// Polish description of a `LevelMap` rule broken by stored file content.
+fn map_file_rule_reason(err: DomainError) -> String {
+    match err {
+        DomainError::NoLayers => "mapa nie ma żadnej warstwy.".to_owned(),
+        DomainError::DuplicateLayerId(_) => "dwie warstwy mają ten sam identyfikator.".to_owned(),
+        DomainError::DuplicateCell { x, y } => {
+            format!("komórka ({x}, {y}) występuje dwa razy na jednej warstwie.")
+        }
+        DomainError::LayerNotFound(_) => "wskazana aktywna warstwa nie istnieje.".to_owned(),
+        DomainError::IncompatibleLayerKind { expected } => format!(
+            "warstwa {} zawiera element innego rodzaju.",
+            layer_kind_label(expected)
+        ),
+        DomainError::CellOccupied { x, y } => {
+            format!("dwa markery zajmują komórkę ({x}, {y}).")
+        }
+        other => AppError::from(other).to_string(),
     }
 }

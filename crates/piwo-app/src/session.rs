@@ -1,7 +1,8 @@
-//! Editor session state, `LevelMap` lifecycle (`PIWO12`), editing with the Active Tool
-//! (`PIWO23`, `PIWO24`, `PIWO28`), mask source control (`PIWO17`), and mask `Preprocessing`
-//! settings (`PIWO05`).
+//! Editor session state, `LevelMap` lifecycle (`PIWO12`), saving and opening `LevelMap` files
+//! (`PIWO13`), editing with the Active Tool (`PIWO23`, `PIWO24`, `PIWO28`), mask source control
+//! (`PIWO17`), and mask `Preprocessing` settings (`PIWO05`).
 
+use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
 
 use piwo_analysis::{
@@ -30,6 +31,7 @@ pub struct EditorSession {
     preprocessing: Vec<MaskFilter>,
     preprocessing_comparison: Option<(Vec<MaskFilter>, PreprocessingComparison)>,
     last_analysis: Option<AnalysisResult>,
+    current_file: Option<PathBuf>,
 }
 
 impl EditorSession {
@@ -43,6 +45,48 @@ impl EditorSession {
     #[must_use]
     pub const fn current_map(&self) -> Option<&LevelMap> {
         self.current_map.as_ref()
+    }
+
+    /// File the open `LevelMap` was last saved to or opened from; `None` for a document that
+    /// was never saved.
+    #[must_use]
+    pub fn current_file(&self) -> Option<&Path> {
+        self.current_file.as_deref()
+    }
+
+    /// Saves the open `LevelMap` to `path` (`PIWO13`) and remembers it as the document file.
+    ///
+    /// Saving does not change the map or its `version`.
+    pub fn save_current_map(&mut self, path: &Path) -> Result<(), AppError> {
+        let map = self.current_map.as_ref().ok_or(AppError::NoOpenDocument)?;
+        piwo_io::save_level_map(map, path)?;
+        self.current_file = Some(path.to_path_buf());
+        Ok(())
+    }
+
+    /// Opens the `LevelMap` stored in `path` (`PIWO13`).
+    ///
+    /// The file is parsed and validated into a new map first. Only after success does it
+    /// replace the open document; a missing, corrupt or unsupported file leaves the current
+    /// document, its file and its analysis untouched.
+    pub fn open_map_file(&mut self, path: &Path) -> Result<MapChanged, AppError> {
+        let map = piwo_io::load_level_map(path)?;
+        let event = MapChanged {
+            map_id: map.id(),
+            version: map.version(),
+        };
+        self.replace_document(map);
+        self.current_file = Some(path.to_path_buf());
+        Ok(event)
+    }
+
+    /// Makes `map` the open document with a fresh mask source and no analysis or file.
+    fn replace_document(&mut self, map: LevelMap) {
+        let polarity = self.mask_source.polarity;
+        self.mask_source = MaskConversionSource::for_map(&map, polarity);
+        self.last_analysis = None;
+        self.current_file = None;
+        self.current_map = Some(map);
     }
 
     /// Returns the active `MaskConversionSource` configuration.
@@ -88,10 +132,7 @@ impl EditorSession {
             map_id: new_map.id(),
             version: new_map.version(),
         };
-        let polarity = self.mask_source.polarity;
-        self.mask_source = MaskConversionSource::for_map(&new_map, polarity);
-        self.last_analysis = None;
-        self.current_map = Some(new_map);
+        self.replace_document(new_map);
         Ok(event)
     }
 
@@ -135,10 +176,7 @@ impl EditorSession {
             map_id: map.id(),
             version: map.version(),
         };
-        let polarity = self.mask_source.polarity;
-        self.mask_source = MaskConversionSource::for_map(&map, polarity);
-        self.last_analysis = None;
-        self.current_map = Some(map);
+        self.replace_document(map);
         Ok(event)
     }
 
