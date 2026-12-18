@@ -1447,16 +1447,23 @@ fn render_binary_mask_details(ui: &mut egui::Ui, mask: &BinaryMask, polarity: Ma
 fn render_tool_palette(ui: &mut egui::Ui, active_tool: Tool) -> Option<Tool> {
     let mut requested = None;
     ui.label(format!("Aktywne narzędzie: {}", tool_label(active_tool)));
-    ui.label("Pędzel terenu:");
+    ui.label("Pędzel terenu (katalog terenu):");
     ui.horizontal_wrapped(|ui| {
         for terrain_type in TerrainType::ALL {
             let tool = Tool::TerrainBrush(terrain_type);
-            if ui
-                .selectable_label(active_tool == tool, terrain_type_label(terrain_type))
-                .clicked()
-            {
-                requested = Some(tool);
-            }
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 3.0;
+                let (swatch, _) =
+                    ui.allocate_exact_size(egui::vec2(12.0, 12.0), egui::Sense::hover());
+                ui.painter()
+                    .rect_filled(swatch, 2.0, terrain_color(Some(terrain_type)));
+                if ui
+                    .selectable_label(active_tool == tool, terrain_type_label(terrain_type))
+                    .clicked()
+                {
+                    requested = Some(tool);
+                }
+            });
         }
     });
     ui.label("Pędzel obiektów:");
@@ -1494,6 +1501,8 @@ const fn terrain_color(terrain_type: Option<TerrainType>) -> egui::Color32 {
     match terrain_type {
         Some(TerrainType::Rock) => egui::Color32::from_rgb(130, 130, 140),
         Some(TerrainType::Soil) => egui::Color32::from_rgb(140, 100, 60),
+        Some(TerrainType::Sand) => egui::Color32::from_rgb(225, 200, 120),
+        Some(TerrainType::Ice) => egui::Color32::from_rgb(150, 210, 240),
         None => egui::Color32::from_rgb(95, 130, 85),
     }
 }
@@ -1763,6 +1772,16 @@ mod tests {
     use piwo_app::TerrainElement;
 
     use super::*;
+
+    #[test]
+    fn terrain_catalogue_types_have_distinct_colours() {
+        let colours: std::collections::BTreeSet<_> = TerrainType::ALL
+            .into_iter()
+            .map(|terrain_type| terrain_color(Some(terrain_type)).to_array())
+            .collect();
+        assert_eq!(colours.len(), TerrainType::ALL.len());
+        assert!(!colours.contains(&terrain_color(None).to_array()));
+    }
 
     #[test]
     fn clicks_apply_active_tool_and_report_invalid_edits() {
